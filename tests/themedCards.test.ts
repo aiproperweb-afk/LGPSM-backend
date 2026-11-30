@@ -2,8 +2,9 @@
 import jsQR from 'jsqr';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
-import { renderThemedCard } from '../src/services/cardTemplates/themedCard';
-import { THEMED_DESIGNS, THEMES } from '../src/services/cardTemplates/themes';
+import { fitted, renderThemedCard } from '../src/services/cardTemplates/themedCard';
+import { fit } from '../src/services/cardTemplates/masterCard';
+import { DESIGN_LINES, THEMED_DESIGNS, THEMES } from '../src/services/cardTemplates/themes';
 import { publicThemeFor } from '../src/services/cardTemplates/publicTheme';
 import { fontFileFor } from '../src/services/cardTemplates/fonts';
 import { masterDateParts } from '../src/services/cardTemplates/content';
@@ -115,6 +116,34 @@ describe('themed cards', () => {
       expect((await pixels(card)).equals(await pixels(await renderThemedCard(design, { ...THEMES[design].sample, qr })))).toBe(false);
       expect((await pixels(card)).equals(await pixels(await renderThemedCard(design, { ...THEMES[design].sample, qr, logo, dateTime: 'Soon' })))).toBe(false);
     }
+  });
+
+  it.each(THEMED_DESIGNS)('%s never takes more lines than its design, making long wording smaller instead of cutting it', async (design) => {
+    const theme = THEMES[design];
+    const [title, when, where] = DESIGN_LINES[design];
+    const range = 'Wed 31 Dec 2031 12:30 PM – Thu 1 Jan 2032 11:45 PM';
+    const places: [string, typeof theme.title, number][] = [
+      ['The Grand Annual Celebration of Culture and Music!', theme.title, title],
+      ['Dr. Ananya Chattopadhyay Mukherjee and Family', theme.primary, 1],
+      ['অনুষ্ঠানে আপনাকে স্বাগতম – विशेष अतिथि, PWT Group of Companies', theme.secondary, 1],
+      [range, theme.whenRange ?? theme.when, when],
+      ['Netaji Indoor Stadium Annexe, Eden Gardens, Kolkata', theme.where, where]
+    ];
+    for (const [words, style, lines] of places) {
+      const { w } = await fitted(words, style);
+      expect(w.lines.length).toBeLessThanOrEqual(lines);
+      expect(w.lines.join(' ').replace(/\u00a0/g, ' ')).toBe(style.upper ? words.toLocaleUpperCase() : words);
+    }
+  });
+
+  it('makes wording only as small as it must be', async () => {
+    const short = await fit('Our Day', 'Inter', 700, 30, 7, 2, 300);
+    expect(short).toEqual({ lines: ['Our Day'], size: 30 });
+    const long = 'The Grand Annual Celebration of Culture and Music and Everything Around It';
+    const held = await fit(long, 'Inter', 700, 30, 7, 2, 300);
+    expect(held.lines).toHaveLength(2);
+    expect(held.lines.join(' ')).toBe(long);
+    expect((await fit(long, 'Inter', 700, held.size + 0.5, held.size + 0.5, 2, 300)).lines.join(' ')).not.toBe(long);
   });
 
   it('keeps the College Fest date and place on the ribbon and below it, whatever sits above', async () => {

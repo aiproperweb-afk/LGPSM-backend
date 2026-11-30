@@ -1,7 +1,7 @@
 import fs from 'fs';
 import sharp from 'sharp';
 import { CardLayout, TextSlotLayout } from './layouts.generated';
-import { LAYOUTS as CARD_LAYOUTS, FIXED_LINES } from './layoutOverrides';
+import { LAYOUTS as CARD_LAYOUTS } from './layoutOverrides';
 import { ensureCardFonts, fontStack, measureText } from './fonts';
 import { assetPath } from '../../utils/assetPath';
 
@@ -212,13 +212,11 @@ function roomFor(layout: CardLayout, name: string, slot: TextSlotLayout): Room {
   return { top: Math.min(top, own.top), bottom: Math.max(bottom, own.bottom) };
 }
 
-// Free text (names, titles, addresses, extra info) may take up to two lines more than the designers drew, but only inside
-// its room; short fixed pieces (day, month, date pill, labels) never wrap.
-const WRAPPABLE = new Set(['title', 'names', 'honoree', 'heading', 'subline', 'address', 'inviteeName', 'inviteeMeta', 'intro']);
-const EXTRA_LINES = 2;
+// No text takes more lines than the designers drew for it: longer wording is made smaller instead, down to this size.
+const SMALLEST = 7;
 
-async function fitText(layout: CardLayout, slotIn: TextSlotLayout, raw: string, reserve = 0, room?: Room, wrappable = false): Promise<FittedText> {
-  const slot: TextSlotLayout = wrappable ? { ...slotIn, maxLines: slotIn.maxLines + EXTRA_LINES } : slotIn;
+async function fitText(layout: CardLayout, slotIn: TextSlotLayout, raw: string, reserve = 0, room?: Room): Promise<FittedText> {
+  const slot: TextSlotLayout = { ...slotIn, maxLines: Math.min(slotIn.maxLines, slotIn.designLines), minSize: Math.min(slotIn.minSize, SMALLEST) };
   const text = cleanText(raw);
   const words = text.split(' ').filter(Boolean);
   const maxWidth = maxWidthFor(layout, slot, reserve);
@@ -236,18 +234,6 @@ async function fitText(layout: CardLayout, slotIn: TextSlotLayout, raw: string, 
   let size = slot.fontSize;
   let lines = wrapWords(words, size, maxWidth, m);
 
-  // A slot the designers drew as one line stays one line: shrink a little (to 78%) before ever wrapping, so a
-  // name that is slightly longer than the sample does not break into two lines and collide with what is below it.
-  if (slot.designLines === 1 && slot.maxLines > 1 && lines.length > 1) {
-    for (let s = slot.fontSize; s >= slot.fontSize * 0.78 && s >= slot.minSize; s = round(s - step)) {
-      const attempt = wrapWords(words, s, maxWidth, m);
-      if (attempt.length === 1 && ok(attempt, s)) {
-        size = s;
-        lines = attempt;
-        break;
-      }
-    }
-  }
   while (!ok(lines, size) && size - step >= slot.minSize) {
     size = round(size - step);
     lines = wrapWords(words, size, maxWidth, m);
@@ -467,7 +453,7 @@ export async function renderTemplateCard(input: TemplateCardInput): Promise<Buff
   for (const [name, slot] of Object.entries(layout.texts)) {
     const value = input.texts[name];
     if (!value || !cleanText(value)) continue;
-    const fitted = await fitText(layout, slot, value, name === 'address' ? pinReserve : 0, roomFor(layout, name, slot), WRAPPABLE.has(name) && !FIXED_LINES[layout.design]?.includes(name));
+    const fitted = await fitText(layout, slot, value, name === 'address' ? pinReserve : 0, roomFor(layout, name, slot));
     fitted.lines.forEach((line, i) => {
       svg.push(
         `<text x="${round(slot.cx * scale)}" y="${round((fitted.firstBaseline + i * fitted.lineHeight) * scale)}" text-anchor="middle" font-family="${fontStack(slot.fontFamily)}" font-weight="${slot.fontWeight}" font-size="${round(fitted.size * scale)}" fill="${slot.color}"${slot.letterSpacing ? ` letter-spacing="${round(slot.letterSpacing * scale)}"` : ''}>${escapeXml(line)}</text>`

@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.mediaUploadLimiter = exports.importLimiter = exports.credentialActionLimiter = exports.invitationSendLimiter = exports.checkInLimiter = exports.templateRenderLimiter = exports.templateGenerationReadLimiter = exports.templateGenerationLimiter = exports.cardPreviewLimiter = exports.publicInvitationLimiter = exports.contactRateLimiter = exports.contactAttemptLimiter = exports.changePendingEmailRateLimiter = exports.recoveryLimiter = exports.phoneVerifyLimiter = exports.phoneSendLimiter = exports.resendVerificationRateLimiter = exports.verifyEmailRateLimiter = exports.refreshRateLimiter = exports.loginAccountLimiter = exports.loginIpLimiter = exports.authRateLimiter = void 0;
+exports.mediaUploadLimiter = exports.importLimiter = exports.credentialActionLimiter = exports.invitationSendLimiter = exports.checkInLimiter = exports.templateRenderLimiter = exports.textAreaPreviewLimiter = exports.templateGenerationReadLimiter = exports.templateGenerationLimiter = exports.cardPreviewLimiter = exports.publicInvitationLimiter = exports.contactRateLimiter = exports.contactAttemptLimiter = exports.changePendingEmailRateLimiter = exports.recoveryLimiter = exports.phoneVerifyLimiter = exports.phoneSendLimiter = exports.resendVerificationRateLimiter = exports.verifyEmailRateLimiter = exports.refreshRateLimiter = exports.loginAccountLimiter = exports.loginIpLimiter = exports.authRateLimiter = void 0;
 const express_rate_limit_1 = __importStar(require("express-rate-limit"));
 const securityLog_1 = require("../utils/securityLog");
 const rateLimitStore_1 = require("../infra/kv/rateLimitStore");
@@ -227,6 +227,18 @@ exports.templateGenerationReadLimiter = (0, express_rate_limit_1.default)({
     max: 120,
     keyGenerator: perUser,
     message: { success: false, code: 'RATE_LIMITED', message: 'Too many requests. Please wait a moment.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: skipInTest,
+});
+/** The text areas editor redraws its preview after every change, so it is allowed more than other renders. */
+exports.textAreaPreviewLimiter = (0, express_rate_limit_1.default)({
+    handler: logged('textAreaPreviewLimiter'),
+    store: new rateLimitStore_1.KvRateLimitStore('textAreaPreviewLimiter'),
+    windowMs: 60 * 1000,
+    max: 60,
+    keyGenerator: perUser,
+    message: { success: false, message: 'Too many image requests. Please wait a moment.' },
     standardHeaders: true,
     legacyHeaders: false,
     skip: skipInTest,

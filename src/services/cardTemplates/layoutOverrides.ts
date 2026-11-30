@@ -8,8 +8,8 @@ import { CARD_LAYOUTS, CardLayout, TextSlotLayout } from './layouts.generated';
  * centred in the free space to the right of the icon and kept at least ~16px (card scale) away from it.
  */
 const SLOT_OVERRIDES: Record<string, Record<string, Partial<TextSlotLayout>>> = {
-  // Event titles are user supplied and can be much longer than the sample headings. Give them enough lines and a
-  // smaller floor so the actual event name stays inside the card instead of spilling past its rounded frame.
+  // Event titles are user supplied and can be much longer than the sample headings: a smaller floor keeps the actual event
+  // name inside the card instead of spilling past its rounded frame. (No slot takes more lines than the design draws.)
   // The title area in the artwork is visually too close to the card frame for real event names. Reduce its usable
   // width (including the generated box-width floor) so long titles wrap inside a padded text column.
   CORPORATE_V1: { title: { boxWidth: 290, maxWidth: 290, maxLines: 2, minSize: 14 } },
@@ -22,12 +22,6 @@ const SLOT_OVERRIDES: Record<string, Record<string, Partial<TextSlotLayout>>> = 
   WEDDING: { names: { maxLines: 1, minSize: 18 }, subline: { maxLines: 1 }, address: { maxLines: 1 } },
   RICE_CEREMONY: { honoree: { maxLines: 1, minSize: 18 } },
 };
-
-/**
- * Slots that must keep their designed number of lines because the artwork has something fixed right next to them that the
- * layout data does not describe: the Wedding address pin is printed in the background just above the address.
- */
-export const FIXED_LINES: Record<string, readonly string[]> = { WEDDING: ['address'] };
 
 export const LAYOUTS: Record<string, CardLayout> = Object.fromEntries(
   Object.entries(CARD_LAYOUTS).map(([design, layout]) => {

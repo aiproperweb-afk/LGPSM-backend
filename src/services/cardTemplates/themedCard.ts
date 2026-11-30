@@ -46,7 +46,8 @@ const cached = (file: string) => {
 
 interface Fitted { w: Wrapped; style: TextStyle; height: number }
 
-async function fitted(raw: string, style: TextStyle): Promise<Fitted> {
+/** Wording wrapped and sized for one of a design's text places. */
+export async function fitted(raw: string, style: TextStyle): Promise<Fitted> {
   const cased = style.upper ? raw.toLocaleUpperCase() : raw;
   // a time and its AM/PM stay on one line
   const value = cased.replace(/(\d:\d\d) (AM|PM)\b/g, '$1\u00a0$2');
@@ -55,7 +56,6 @@ async function fitted(raw: string, style: TextStyle): Promise<Fitted> {
   const wrap = (width: number, size = style.size, min = style.min) => fit(value, style.family, style.weight, size, min, style.lines, width, style.tracking);
   const full = style.width ?? 345;
   let w = await wrap(full);
-  if (style.longSize && w.lines.length > 2) w = await wrap(full, style.longSize, Math.min(style.min, style.longSize));
   // the narrowest width that still takes as many lines, at the size just found
   for (let width = full - 10; style.balance && w.lines.length > 1 && width > full / 2; width -= 10) {
     const next = await wrap(width, w.size, w.size);
@@ -184,7 +184,7 @@ export async function renderThemedCard(design: ThemedDesign, input: MasterCardIn
   const qr = input.qr || null;
   const scanLabel = clean(input.scanLabel) || theme.qr.labelText;
 
-  const narrow = (style: TextStyle): TextStyle => (!qr && theme.detailsWidthNoQr ? { ...style, width: theme.detailsWidthNoQr, lines: style.lines + 1 } : style);
+  const narrow = (style: TextStyle): TextStyle => (!qr && theme.detailsWidthNoQr ? { ...style, width: theme.detailsWidthNoQr } : style);
 
   const single = async (key: ThemeBlock, value: string, style: TextStyle): Promise<Block | null> => {
     if (!value) return null;
@@ -220,7 +220,7 @@ export async function renderThemedCard(design: ThemedDesign, input: MasterCardIn
         // one day: the time and the date each on their own line, where the design sets them so
         const [, day, hours] = (theme.whenBelow && /^(.*?\b\d{4}) (\d{1,2}:\d\d.*)$/.exec(when)) || [];
         if (!theme.whenBelow || !day || /\d{4}/.test(hours)) return single(key, when, narrow(theme.when));
-        const [a, b] = await Promise.all([fitted(hours, theme.when), fitted(day, theme.whenBelow)]);
+        const [a, b] = await Promise.all([fitted(hours, { ...theme.when, lines: 1 }), fitted(day, theme.whenBelow)]);
         const rule = theme.whenBelowRule;
         const between = rule?.gap ?? 0;
         return {

@@ -215,6 +215,19 @@ export const templateGenerationReadLimiter = rateLimit({
   skip: skipInTest,
 });
 
+/** The text areas editor redraws its preview after every change, so it is allowed more than other renders. */
+export const textAreaPreviewLimiter = rateLimit({
+  handler: logged('textAreaPreviewLimiter'),
+  store: new KvRateLimitStore('textAreaPreviewLimiter'),
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: perUser,
+  message: { success: false, message: 'Too many image requests. Please wait a moment.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+});
+
 /** Full-size renders are heavier than previews. */
 export const templateRenderLimiter = rateLimit({
   handler: logged('templateRenderLimiter'),

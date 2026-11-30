@@ -60,6 +60,9 @@ export const clean = (t?: string) => (t || '').replace(/[\u0000-\u001f\u007f]/g,
 
 export interface Wrapped { lines: string[]; size: number }
 
+// the size wording may be made as small as, to stay within the design's lines, before it is cut short
+const SMALLEST = 7;
+
 /** Wraps `text` to `width` in at most `maxLines` lines, shrinking from `size` to `minSize` first; ends in "…" only as a last resort. */
 export async function fit(text: string, family: string, weight: number, size: number, minSize: number, maxLines: number, width: number = CONTENT_WIDTH, tracking = 0): Promise<Wrapped> {
   const words = text.split(' ').filter(Boolean);
@@ -79,7 +82,20 @@ export async function fit(text: string, family: string, weight: number, size: nu
   const fits = async (lines: string[], s: number) => lines.length <= maxLines && (await Promise.all(lines.map((l) => widthAt(l, s)))).every((w) => w <= width + 0.5);
   let s = size;
   let lines = await wrapAt(s);
-  while (!(await fits(lines, s)) && s - 0.5 >= minSize) { s = round(s - 0.5); lines = await wrapAt(s); }
+  if (!(await fits(lines, s))) {
+    // the largest half-point size that fits, found by halving (smaller letters never need more lines)
+    let low = 1;
+    let high = Math.max(0, Math.floor((size - minSize) * 2));
+    s = round(size - high / 2);
+    lines = await wrapAt(s);
+    while (low < high) {
+      const steps = Math.floor((low + high) / 2);
+      const smaller = round(size - steps / 2);
+      const attempt = await wrapAt(smaller);
+      if (await fits(attempt, smaller)) { high = steps; s = smaller; lines = attempt; }
+      else low = steps + 1;
+    }
+  }
   if (!(await fits(lines, s))) {
     // last resort: keep the first lines and shorten the final one with an ellipsis
     lines = lines.slice(0, maxLines);
@@ -134,12 +150,12 @@ export async function renderMasterCard(input: MasterCardInput): Promise<Buffer> 
     add({ height: LOGO, draw: (top, _svg, layers) => { layers.push({ input: png, left: Math.round((MASTER_WIDTH * s - info.width) / 2), top: Math.round(top * s) + drop }); } }, 0);
   }
   if (title) {
-    const t = await fit(title, 'Inter', 700, 26, 16, 4);
+    const t = await fit(title, 'Inter', 700, 26, SMALLEST, 3);
     add({ height: heightOf(t), draw: (top, svg) => { svg.push(textSvg(t, top, 700, INK, s)); } }, 14);
   }
   if (primary || secondary) {
-    const a = primary ? await fit(primary, 'Inter', 700, 22, 12, 1) : null;
-    const b = secondary ? await fit(secondary, 'Inter', 500, 14, 10, 1) : null;
+    const a = primary ? await fit(primary, 'Inter', 700, 22, SMALLEST, 1) : null;
+    const b = secondary ? await fit(secondary, 'Inter', 500, 14, SMALLEST, 1) : null;
     add({
       height: (a ? heightOf(a) : 0) + (a && b ? 8 : 0) + (b ? heightOf(b) : 0),
       draw: (top, svg) => {
@@ -168,8 +184,8 @@ export async function renderMasterCard(input: MasterCardInput): Promise<Buffer> 
   if (qr) { qrIndex = blocks.length; add(await qrBlock(QR_BOX), 38); }
 
   if (when || where) {
-    const d = when ? await fit(when, 'Inter', 700, 18, 12, 2) : null;
-    const l = where ? await fit(where, 'Inter', 400, 18, 12, 3) : null;
+    const d = when ? await fit(when, 'Inter', 700, 18, SMALLEST, 2) : null;
+    const l = where ? await fit(where, 'Inter', 400, 18, SMALLEST, 2) : null;
     add({
       height: (d ? heightOf(d) : 0) + (d && l ? 21 : 0) + (l ? heightOf(l) : 0),
       draw: (top, svg) => {
