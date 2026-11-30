@@ -55,9 +55,11 @@ export const templateController = {
   async previewTextZones(req: Request, res: Response) {
     try {
       const png = await previewTextZones({ userId: (req as any).user.userId }, String(req.params.id), req.body.zones);
-      res.setHeader('Content-Type', 'image/png');
+      // (the full-size PNG to download, or a smaller copy for the editor on a phone: ?width=800&format=webp)
+      const shaped = await shapePreview(png, req.query);
+      res.setHeader('Content-Type', shaped.contentType);
       res.setHeader('Cache-Control', 'no-store');
-      return res.status(200).send(png);
+      return res.status(200).send(shaped.body);
     } catch (error: any) {
       if (error instanceof UploadError) return res.status(error.status).json({ success: false, message: error.message });
       console.error('Request failed:', error?.message);

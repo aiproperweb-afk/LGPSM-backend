@@ -60,9 +60,11 @@ exports.templateController = {
     async previewTextZones(req, res) {
         try {
             const png = await (0, uploadedTemplate_1.previewTextZones)({ userId: req.user.userId }, String(req.params.id), req.body.zones);
-            res.setHeader('Content-Type', 'image/png');
+            // (the full-size PNG to download, or a smaller copy for the editor on a phone: ?width=800&format=webp)
+            const shaped = await (0, previewImage_1.shapePreview)(png, req.query);
+            res.setHeader('Content-Type', shaped.contentType);
             res.setHeader('Cache-Control', 'no-store');
-            return res.status(200).send(png);
+            return res.status(200).send(shaped.body);
         }
         catch (error) {
             if (error instanceof uploadedTemplate_1.UploadError)

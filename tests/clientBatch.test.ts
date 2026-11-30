@@ -445,5 +445,8 @@ describe('the text areas of an uploaded design stay as marked', () => {
     expect(saved.find((z: any) => z.role === 'title')).toMatchObject({ role: 'title', color: '#12ab34', y: 900, erase: false });
     const spec: any = (await Template.findById(id).lean())!.designSpec;
     expect(spec.elements.filter((e: any) => e.type === 'patch')).toEqual([]);
+    const small = await request(app).post(`/api/v1/templates/${id}/text-zones/preview?width=400&format=webp`).set(auth(admin)).send({ zones })
+      .buffer(true).parse((r: any, cb: any) => { const c: Buffer[] = []; r.on('data', (d: Buffer) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); });
+    expect(await sharp(small.body).metadata()).toMatchObject({ format: 'webp', width: 400 });
   });
 });
