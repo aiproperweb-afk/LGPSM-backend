@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.removeFromSessionSchema = exports.bulkUpdateSessionAccessSchema = exports.updateSessionAccessSchema = exports.updateInviteeSchema = exports.createInviteeSchema = void 0;
+exports.bulkDeleteInviteesSchema = exports.removeFromSessionSchema = exports.bulkUpdateSessionAccessSchema = exports.updateSessionAccessSchema = exports.updateInviteeSchema = exports.createInviteeSchema = void 0;
 const zod_1 = require("zod");
 const phone_validator_1 = require("./phone.validator");
 const guestCount_1 = require("../utils/guestCount");
@@ -64,5 +64,13 @@ exports.removeFromSessionSchema = zod_1.z.object({
     body: zod_1.z.object({
         sessionId: zod_1.z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid session ID'),
         inviteeIds: zod_1.z.array(zod_1.z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid invitee ID')).min(1, 'At least one invitee required').max(5000, 'Too many invitees in one request')
+    })
+});
+// Delete many guests of one event in one request (Select all, then Delete). The reason and channels are the single delete's.
+exports.bulkDeleteInviteesSchema = zod_1.z.object({
+    body: zod_1.z.object({
+        inviteeIds: zod_1.z.array(zod_1.z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid invitee ID')).min(1, 'At least one invitee required').max(1000, 'Too many invitees in one request: delete them in groups of up to 1000'),
+        reason: zod_1.z.string().max(500).optional(),
+        notify: zod_1.z.object({ email: zod_1.z.boolean().optional(), whatsapp: zod_1.z.boolean().optional() }).optional()
     })
 });

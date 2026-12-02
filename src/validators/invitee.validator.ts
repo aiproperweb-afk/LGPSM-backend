@@ -70,3 +70,12 @@ export const removeFromSessionSchema = z.object({
     inviteeIds: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid invitee ID')).min(1, 'At least one invitee required').max(5000, 'Too many invitees in one request')
   })
 });
+
+// Delete many guests of one event in one request (Select all, then Delete). The reason and channels are the single delete's.
+export const bulkDeleteInviteesSchema = z.object({
+  body: z.object({
+    inviteeIds: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid invitee ID')).min(1, 'At least one invitee required').max(1000, 'Too many invitees in one request: delete them in groups of up to 1000'),
+    reason: z.string().max(500).optional(),
+    notify: z.object({ email: z.boolean().optional(), whatsapp: z.boolean().optional() }).optional()
+  })
+});

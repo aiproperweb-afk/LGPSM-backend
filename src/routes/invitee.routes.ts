@@ -5,7 +5,7 @@ import { inviteeController } from '../controllers/invitee.controller';
 import { authenticate } from '../middlewares/authenticate';
 import { authorizeRoles } from '../middlewares/authorizeRoles';
 import { Role } from '../models/User';
-import { createInviteeSchema, updateInviteeSchema, updateSessionAccessSchema, bulkUpdateSessionAccessSchema, removeFromSessionSchema } from '../validators/invitee.validator';
+import { createInviteeSchema, updateInviteeSchema, updateSessionAccessSchema, bulkUpdateSessionAccessSchema, removeFromSessionSchema, bulkDeleteInviteesSchema } from '../validators/invitee.validator';
 import { ZodSchema } from 'zod';
 import multer from 'multer';
 import { importGuard } from '../middlewares/importGuard';
@@ -60,6 +60,9 @@ eventInviteeRoutes.post('/pass-notices/retry', authorizeRoles(Role.ADMIN, Role.O
 eventInviteeRoutes.put('/session-access/bulk', authorizeRoles(Role.ADMIN, Role.ORGANIZER), validate(bulkUpdateSessionAccessSchema), auditAction({ action: 'INVITEE_SESSION_ACCESS_BULK', entityType: 'Invitee', eventParam: 'eventId' }), inviteeController.bulkUpdateSessionAccess);
 // Delete with one session chosen: the guests leave that session only
 eventInviteeRoutes.post('/session-access/remove', authorizeRoles(Role.ADMIN, Role.ORGANIZER), validate(removeFromSessionSchema), auditAction({ action: 'INVITEE_SESSION_REMOVED', entityType: 'Invitee', eventParam: 'eventId', describe: 'Guests removed from one session', meta: (req, body) => ({ sessionId: (req.body as any)?.sessionId, removed: body?.data?.removed }) }), inviteeController.removeFromSession);
+
+// Delete many guests at once (the same rules as deleting one: a guest with history is set aside, not erased)
+eventInviteeRoutes.post('/bulk-delete', authorizeRoles(Role.ADMIN, Role.ORGANIZER), validate(bulkDeleteInviteesSchema), auditAction({ action: 'INVITEE_BULK_DELETE', entityType: 'Invitee', eventParam: 'eventId', critical: true, describe: 'Guests deleted together', meta: (_req, body) => ({ deleted: body?.data?.deleted, setAside: body?.data?.setAside, failed: body?.data?.failed }) }), inviteeController.bulkDeleteInvitees);
 
 // Upload handling
 eventInviteeRoutes.post('/import', authorizeRoles(Role.ADMIN, Role.ORGANIZER), importLimiter, (req, res, next) => {

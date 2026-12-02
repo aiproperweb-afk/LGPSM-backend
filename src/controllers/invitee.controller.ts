@@ -1,5 +1,6 @@
 import { removalNoticeService, RemovalNoticeResult } from '../services/removalNotice.service';
 import { Event } from '../models/Event';
+import { Invitee } from '../models/Invitee';
 import { Request, Response, NextFunction } from 'express';
 import { credentialService } from '../services/credential.service';
 import { passNoticeService } from '../services/passNotice.service';
@@ -311,6 +312,46 @@ export const inviteeController = {
       } else {
         next(error);
       }
+    }
+  },
+
+  // Every guest goes through the same service call as a single delete (so the same rules apply to each); one that cannot be deleted
+  // is reported and does not stop the others. Done in order, so a long list never opens hundreds of database operations at once.
+  async bulkDeleteInvitees(req: Request, res: Response, next: NextFunction) {
+    try {
+      const user = (req as any).user;
+      const eventId = req.params.eventId as string;
+      const ids: string[] = [...new Set<string>(req.body.inviteeIds)];
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+      const wantEmail = req.body?.notify?.email === true;
+      const wantWhatsapp = req.body?.notify?.whatsapp === true;
+      if ((wantEmail || wantWhatsapp) && !reason) {
+        res.status(400).json({ success: false, message: 'Write the reason that will be sent to the guest.' });
+        return;
+      }
+      const ev: any = await Event.findById(eventId).select('title').lean();
+      let deleted = 0, setAside = 0;
+      const failed: { inviteeId: string; code: string }[] = [];
+      const notices: RemovalNoticeResult[] = [];
+      // only a guest of this event may be deleted through it
+      const ofThisEvent = new Set((await Invitee.find({ _id: { $in: ids }, eventId }).select('_id').lean()).map((g: any) => String(g._id)));
+      for (const inviteeId of ids) {
+        try {
+          if (!ofThisEvent.has(inviteeId)) throw new Error('INVITEE_NOT_FOUND');
+          const invitee: any = await inviteeService.deleteInvitee(inviteeId, user.userId, user.role);
+          deleted += 1;
+          if (invitee.removedWithHistory) setAside += 1;
+          const wasInvited = invitee.invitationStatus === 'SENT' || !!invitee.removedWithHistory;
+          if ((wantEmail || wantWhatsapp) && wasInvited) {
+            notices.push(await removalNoticeService.notify({ name: invitee.name, email: invitee.email, mobile: invitee.mobile }, ev?.title || 'the event', reason, { email: wantEmail, whatsapp: wantWhatsapp }));
+          }
+        } catch (error: any) {
+          failed.push({ inviteeId, code: typeof error?.message === 'string' ? error.message : 'DELETE_FAILED' });
+        }
+      }
+      res.status(200).json({ success: true, data: { requested: ids.length, deleted, setAside, failed, notices: notices.length } });
+    } catch (error) {
+      next(error);
     }
   },
 
