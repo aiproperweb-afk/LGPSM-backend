@@ -545,6 +545,7 @@ export const inviteeService = {
     // Header matching (same rules as the frontend preview in utils/inviteeSheet.ts)
     const wanted = wantedGuestDetails((event as any).cardInfo, (event as any).cardDisplay);
     let nameColIdx = -1, emailColIdx = -1, mobileColIdx = -1, companyColIdx = -1, identityColIdx = -1, secondIdentityColIdx = -1, guestsColIdx = -1;
+    let looseName = -1, looseEmail = -1, looseMobile = -1;
     const sessionColMap = new Map<number, string>();
     const firstRowCols = nonBlankRows[0].map((c: any) => cleanCellValue(c).toLowerCase());
     const isHeaderPresent = firstRowCols.some(
@@ -564,9 +565,9 @@ export const inviteeService = {
         else if (meaningOf(colStr) === 'email' && emailColIdx === -1) emailColIdx = colIdx;
         else if (meaningOf(colStr) === 'name' && nameColIdx === -1) nameColIdx = colIdx;
         else if (colStr.includes('company') || colStr.includes('organization') || colStr.includes('organisation')) companyColIdx = colIdx;
-        else if (colStr.includes('name')) nameColIdx = colIdx;
-        else if (colStr.includes('email') || colStr.includes('mail')) emailColIdx = colIdx;
-        else if (colStr.includes('mobile') || colStr.includes('phone') || colStr.includes('contact') || colStr.includes('whatsapp')) mobileColIdx = colIdx;
+        else if (colStr.includes('name')) { if (looseName === -1) looseName = colIdx; }
+        else if (colStr.includes('email') || colStr.includes('mail')) { if (looseEmail === -1) looseEmail = colIdx; }
+        else if (colStr.includes('mobile') || colStr.includes('phone') || colStr.includes('contact') || colStr.includes('whatsapp')) { if (looseMobile === -1) looseMobile = colIdx; }
         // Per-session Y/N columns only apply to event-wide uploads
         if (!targetSession) {
           for (const session of eventSessions) {
@@ -576,6 +577,10 @@ export const inviteeService = {
           }
         }
       });
+      // a heading that only CONTAINS the word ("Club Name", "Emergency Contact") is a last resort: it never replaces the real column
+      if (nameColIdx === -1) nameColIdx = looseName;
+      if (emailColIdx === -1) emailColIdx = looseEmail;
+      if (mobileColIdx === -1) mobileColIdx = looseMobile;
       // A card detail the event asks for may sit under a heading of the organizer's own (e.g. "Employee ID" or "Department"): the
       // columns nobody else claimed fill the asked-for primary / secondary slot in sheet order, so the card never prints a blank line
       const taken = new Set<number>([nameColIdx, emailColIdx, mobileColIdx, companyColIdx, identityColIdx, secondIdentityColIdx, guestsColIdx, ...sessionColMap.keys()]);
@@ -595,14 +600,17 @@ export const inviteeService = {
     const dataRows = isHeaderPresent ? nonBlankRows.slice(1) : nonBlankRows;
     // A sheet with only its heading row has nothing to import. Refuse it before anything is read or written, so a Replace can never be
     // taken for "replace the list with nothing".
-    if (dataRows.length === 0) {
+    // A row with no name, e-mail, mobile or guest count (only a serial number, say) holds no guest: it is not counted or reported
+    const guestColumns = [nameColIdx, emailColIdx, mobileColIdx].some((i) => i !== -1) ? [nameColIdx, emailColIdx, mobileColIdx, guestsColIdx] : null;
+    const holdsGuest = (row: any[]) => !guestColumns || guestColumns.some((i) => i !== -1 && cleanCellValue(row[i]) !== '');
+    if (!dataRows.some(holdsGuest)) {
       throw { statusCode: 400, message: 'The sheet has a heading row but no invitee rows under it. Add at least one invitee and upload it again.' };
     }
     // How many people each pass admits is asked of every list: without the column nothing is imported
     if (guestsColIdx === -1) {
       throw { statusCode: 400, code: 'GUEST_COUNT_COLUMN_MISSING', message: `The sheet needs a "${GUEST_COUNT_HEADER}" column (how many people each guest's pass admits, 1 to ${MAX_GUESTS_PER_PASS}). Download the sample Excel and use its column names.` };
     }
-    results.totalRows = dataRows.length;
+    results.totalRows = dataRows.filter(holdsGuest).length;
     const cell = (row: any[], idx: number) => (idx !== -1 && row[idx] !== undefined ? cleanCellValue(row[idx]) : '');
 
     const existingInvitees = await Invitee.find({ eventId });
@@ -628,6 +636,7 @@ export const inviteeService = {
 
     for (let i = 0; i < dataRows.length; i++) {
       const row = dataRows[i];
+      if (!holdsGuest(row)) continue;
       const rowNum = i + (isHeaderPresent ? 2 : 1);
       const name = cell(row, nameColIdx);
       const email = cell(row, emailColIdx).toLowerCase();
