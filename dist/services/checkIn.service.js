@@ -175,7 +175,7 @@ exports.checkInService = {
         let session = null;
         let existing = null;
         if (sessionId) {
-            session = await this.validateSessionAndRules(invitee, eventId, sessionId, now);
+            session = await this.validateSessionAndRules(invitee, eventId, sessionId, now, event);
             existing = session._existingCheckIn;
         }
         else {
@@ -419,21 +419,19 @@ exports.checkInService = {
             }
         }
     },
-    async validateSessionAndRules(invitee, eventId, sessionId, now = clock_1.clock.now()) {
+    async validateSessionAndRules(invitee, eventId, sessionId, now = clock_1.clock.now(), event) {
         const session = await Session_1.Session.findOne({ _id: sessionId, eventId });
         if (!session) {
             throw new Error('SESSION_NOT_FOUND');
         }
-        // A session may carry its own admission window on top of the event's; without one, only the event's applies
-        if (session.admission && (session.admission.opensAt || session.admission.closesAt)) {
-            const own = (0, admissionWindow_1.effectiveAdmission)({ schedule: session.schedule, admission: session.admission });
-            if (own) {
-                const state = (0, admissionWindow_1.admissionState)(own, now);
-                if (state === 'NOT_OPEN')
-                    throw new AdmissionError('SESSION_NOT_OPEN', own.opensAt, own.closesAt);
-                if (state === 'CLOSED')
-                    throw new AdmissionError('SESSION_CLOSED', own.opensAt, own.closesAt);
-            }
+        // Nobody is checked in to a session before it starts or after it ends (on top of the event's own window)
+        const own = (0, admissionWindow_1.sessionAdmission)(session, event);
+        if (own) {
+            const state = (0, admissionWindow_1.admissionState)(own, now);
+            if (state === 'NOT_OPEN')
+                throw new AdmissionError('SESSION_NOT_OPEN', own.opensAt, own.closesAt);
+            if (state === 'CLOSED')
+                throw new AdmissionError('SESSION_CLOSED', own.opensAt, own.closesAt);
         }
         // Invitee session permissions (sessions that keep another session's invitees use that list)
         if (!(0, sessionAccess_1.inviteeAllowedInSession)(invitee, session)) {

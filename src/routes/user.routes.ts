@@ -58,6 +58,14 @@ router.post(
   userController.createUser
 );
 
+// The password set for a system user (until they choose their own), shown read-only on the Edit User window
+router.get(
+  '/:id/temporary-password',
+  authorizeRoles(Role.ADMIN, Role.ORGANIZER),
+  perUserLimit('temp-password', { windowMs: 60_000, max: 30 }),
+  userController.getTemporaryPassword
+);
+
 // Endpoint for Admins and Organizers to view a single sub-user
 router.get(
   '/:id',

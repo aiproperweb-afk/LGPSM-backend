@@ -57,6 +57,7 @@ const Media_1 = require("../models/Media");
 const media_service_1 = require("./media.service");
 const mediaKey_1 = require("../utils/mediaKey");
 const publicUrl_1 = require("../utils/publicUrl");
+const tokenCipher_1 = require("../utils/tokenCipher");
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 /** 12 random characters from an alphabet without look-alike characters (0/O, 1/l/I). */
 function generateTemporaryPassword() {
@@ -154,6 +155,8 @@ async function reactivateStaff(existing, data, ownerId) {
         fullName: data.fullName,
         ...(phone ? { phone } : {}),
         passwordHash,
+        // a generated password is only ever known to the user (it is emailed to them)
+        tempPasswordCipher: data.password ? (0, tokenCipher_1.encryptToken)(data.password) : null,
         isActive: true,
         createdBy: new mongoose_1.default.Types.ObjectId(ownerId)
     });
@@ -254,6 +257,7 @@ exports.userService = {
         }
         user.passwordHash = await hashPassword(newPassword);
         await user.save();
+        await User_1.User.updateOne({ _id: userId }, { $unset: { tempPasswordCipher: 1 } });
         // Sign out every other session: a stolen refresh token must not outlive the password it was issued under
         await token_repository_1.tokenRepository.revokeAllForUser(userId);
         (0, securityLog_1.securityEvent)('PASSWORD_CHANGED', undefined, { subject: userId });
@@ -329,6 +333,7 @@ exports.userService = {
             phone,
             ...(data.profile ? { profile: data.profile } : {}),
             passwordHash: hashedPassword,
+            ...(data.role === User_1.Role.SYSTEM_USER && data.password ? { tempPasswordCipher: (0, tokenCipher_1.encryptToken)(data.password) } : {}),
             authProvider: AuthProvider.LOCAL,
             role: data.role,
             createdBy: new mongoose_1.default.Types.ObjectId(ownerId),
@@ -388,6 +393,16 @@ exports.userService = {
     },
     async getUserById(actor, userId) {
         return await findManageableUser(actor, userId);
+    },
+    /** The password set for a system user, while they have not chosen their own. Only whoever may edit the account can read it. */
+    async getTemporaryPassword(actor, userId) {
+        const target = await findManageableUser(actor, userId);
+        if (actor.role === User_1.Role.ORGANIZER)
+            await assertOrganizerOwnsStaff(actor.userId, target);
+        if (target.role !== User_1.Role.SYSTEM_USER)
+            return { password: null };
+        const stored = await User_1.User.findById(userId).select('+tempPasswordCipher').lean();
+        return { password: (0, tokenCipher_1.decryptToken)(stored?.tempPasswordCipher) };
     },
     async deleteUser(actor, userId) {
         const target = await findManageableUser(actor, userId);
@@ -480,6 +495,9 @@ exports.userService = {
         if (data.password) {
             const { hashPassword } = await Promise.resolve().then(() => __importStar(require('../utils/password')));
             updatePayload.passwordHash = await hashPassword(data.password);
+            // an administrator or organizer typed a new one for a system user: that is now the one to look up
+            if (target.role === User_1.Role.SYSTEM_USER)
+                updatePayload.tempPasswordCipher = (0, tokenCipher_1.encryptToken)(data.password);
         }
         const user = await user_repository_1.userRepository.updateById(userId, updatePayload);
         if (updatePayload.passwordHash || updatePayload.isActive === false)

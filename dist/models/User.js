@@ -58,6 +58,7 @@ const UserSchema = new mongoose_1.Schema({
     // raw formats — see src/scripts/normalizePhoneNumbers.ts for backfilling.
     phone: { type: String, index: true },
     passwordHash: { type: String },
+    tempPasswordCipher: { type: String, select: false },
     authProvider: { type: String, enum: Object.values(AuthProvider), default: AuthProvider.LOCAL },
     role: { type: String, enum: Object.values(Role), default: Role.ORGANIZER },
     profile: { type: mongoose_1.Schema.Types.Mixed },
@@ -78,6 +79,7 @@ const UserSchema = new mongoose_1.Schema({
     toJSON: {
         transform: function (doc, ret) {
             delete ret.passwordHash;
+            delete ret.tempPasswordCipher;
             delete ret.__v;
             return ret;
         }

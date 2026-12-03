@@ -170,6 +170,27 @@ describe('P0.2 — admission windows and secure QR admission', () => {
   });
 
   // ───────────── the window ─────────────
+  describe('a session follows its own times', () => {
+    const later = at(START, 2 * 3600e3);
+    const laterEnd = at(START, 3 * 3600e3);
+    beforeEach(() => Session.updateOne({ _id: s2._id }, { schedule: { start: later, end: laterEnd }, validateAgainstOtherSessions: false }));
+
+    it('cannot be scanned before it starts or after it ends, although the event is open', async () => {
+      setNow(at(later, -1000));
+      const early = await scan(guestToken, { sessionId: String(s2._id) });
+      expect(early.body.code).toBe('SESSION_NOT_OPEN');
+      setNow(laterEnd);
+      expect((await scan(guestToken, { sessionId: String(s2._id) })).body.code).toBe('SESSION_CLOSED');
+      setNow(later);
+      expect((await scan(guestToken, { sessionId: String(s2._id) })).status).toBeLessThan(300);
+    });
+
+    it('a session that starts with the event still opens with early doors', async () => {
+      setNow(OPENS);
+      expect((await scan(guestToken, { sessionId: String(s1._id) })).status).toBeLessThan(300);
+    });
+  });
+
   describe('admission window (server clock, half-open)', () => {
     it('before opening: refused with a distinguishable code and the opening time in the platform timezone', async () => {
       setNow(at(OPENS, -1));

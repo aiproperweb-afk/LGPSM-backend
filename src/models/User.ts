@@ -17,6 +17,9 @@ export interface IUser extends Document {
   email: string;
   phone?: string;
   passwordHash?: string;
+  /** SYSTEM_USER: the password their organizer or an administrator typed for them, kept encrypted so it can be looked up and passed on.
+   *  Removed as soon as the user sets a password of their own. Never selected unless asked for. */
+  tempPasswordCipher?: string;
   authProvider: AuthProvider;
   role: Role;
   profile?: Record<string, any>;
@@ -58,6 +61,7 @@ const UserSchema: Schema = new Schema(
     // raw formats — see src/scripts/normalizePhoneNumbers.ts for backfilling.
     phone: { type: String, index: true },
     passwordHash: { type: String },
+    tempPasswordCipher: { type: String, select: false },
     authProvider: { type: String, enum: Object.values(AuthProvider), default: AuthProvider.LOCAL },
     role: { type: String, enum: Object.values(Role), default: Role.ORGANIZER },
     profile: { type: Schema.Types.Mixed },
@@ -79,6 +83,7 @@ const UserSchema: Schema = new Schema(
     toJSON: {
       transform: function (doc, ret: any) {
         delete ret.passwordHash;
+        delete ret.tempPasswordCipher;
         delete ret.__v;
         return ret;
       }

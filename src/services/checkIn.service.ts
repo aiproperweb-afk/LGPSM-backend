@@ -13,7 +13,7 @@ import { CredentialEvent } from '../models/CredentialEvent';
 import { parseInvitationQrPayload } from '../utils/qrPayload';
 import { inviteeAllowedInSession } from '../utils/sessionAccess';
 import { clock } from '../utils/clock';
-import { admissionState, effectiveAdmission, formatAdmissionTime } from '../utils/admissionWindow';
+import { admissionState, effectiveAdmission, formatAdmissionTime, sessionAdmission } from '../utils/admissionWindow';
 import { guestLimit } from '../utils/guestCount';
 import { normalizePhoneNumber } from './whatsapp.service';
 
@@ -201,7 +201,7 @@ export const checkInService = {
     let session: any = null;
     let existing: ICheckIn | null = null;
     if (sessionId) {
-      session = await this.validateSessionAndRules(invitee, eventId, sessionId, now);
+      session = await this.validateSessionAndRules(invitee, eventId, sessionId, now, event);
       existing = session._existingCheckIn;
     } else {
       existing = await checkInRepository.findEventWideCheckIn((invitee._id as any).toString(), eventId);
@@ -459,20 +459,18 @@ export const checkInService = {
     }
   },
 
-  async validateSessionAndRules(invitee: IInvitee, eventId: string, sessionId: string, now: Date = clock.now()) {
+  async validateSessionAndRules(invitee: IInvitee, eventId: string, sessionId: string, now: Date = clock.now(), event?: any) {
     const session = await Session.findOne({ _id: sessionId, eventId });
     if (!session) {
       throw new Error('SESSION_NOT_FOUND');
     }
 
-    // A session may carry its own admission window on top of the event's; without one, only the event's applies
-    if (session.admission && (session.admission.opensAt || session.admission.closesAt)) {
-      const own = effectiveAdmission({ schedule: session.schedule, admission: session.admission });
-      if (own) {
-        const state = admissionState(own, now);
-        if (state === 'NOT_OPEN') throw new AdmissionError('SESSION_NOT_OPEN', own.opensAt, own.closesAt);
-        if (state === 'CLOSED') throw new AdmissionError('SESSION_CLOSED', own.opensAt, own.closesAt);
-      }
+    // Nobody is checked in to a session before it starts or after it ends (on top of the event's own window)
+    const own = sessionAdmission(session as any, event);
+    if (own) {
+      const state = admissionState(own, now);
+      if (state === 'NOT_OPEN') throw new AdmissionError('SESSION_NOT_OPEN', own.opensAt, own.closesAt);
+      if (state === 'CLOSED') throw new AdmissionError('SESSION_CLOSED', own.opensAt, own.closesAt);
     }
 
     // Invitee session permissions (sessions that keep another session's invitees use that list)

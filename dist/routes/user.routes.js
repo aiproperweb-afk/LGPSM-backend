@@ -41,6 +41,8 @@ router.post('/me/email/confirm', (0, authorizeRoles_1.authorizeRoles)(User_2.Rol
 router.get('/', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN, User_2.Role.ORGANIZER), user_controller_1.userController.getUsers);
 // Endpoint for Admins and Organizers to create sub-users
 router.post('/', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN, User_2.Role.ORGANIZER), validate(user_validator_1.createUserSchema), (0, auditAction_1.auditAction)({ action: 'USER_CREATE', entityType: 'User' }), user_controller_1.userController.createUser);
+// The password set for a system user (until they choose their own), shown read-only on the Edit User window
+router.get('/:id/temporary-password', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN, User_2.Role.ORGANIZER), (0, userRateLimit_1.perUserLimit)('temp-password', { windowMs: 60_000, max: 30 }), user_controller_1.userController.getTemporaryPassword);
 // Endpoint for Admins and Organizers to view a single sub-user
 router.get('/:id', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN, User_2.Role.ORGANIZER), user_controller_1.userController.getUserById);
 // Admin: delete an organizer permanently, with everything that belongs to them. The summary is what the warning shows first.

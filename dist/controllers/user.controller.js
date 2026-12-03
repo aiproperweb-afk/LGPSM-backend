@@ -113,6 +113,18 @@ exports.userController = {
             next(error);
         }
     },
+    async getTemporaryPassword(req, res, next) {
+        try {
+            if (!req.user)
+                throw { statusCode: 401, message: 'Unauthorized' };
+            const data = await user_service_1.userService.getTemporaryPassword(req.user, req.params.id);
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(200).json({ success: true, data });
+        }
+        catch (error) {
+            next(error);
+        }
+    },
     async getUserAssignments(req, res, next) {
         try {
             if (!req.user)

@@ -603,6 +603,8 @@ exports.authService = {
         const hashedPassword = await (0, password_1.hashPassword)(newPassword);
         await user_repository_1.userRepository.updateById(user._id.toString(), {
             passwordHash: hashedPassword,
+            // their own password now: the one set for them is no longer kept
+            tempPasswordCipher: null,
             // the reset link went to the email address: using it proves the address belongs to this person
             ...(user.adminCreated && !user.emailConfirmedAt ? { emailConfirmedAt: new Date() } : {}),
         });

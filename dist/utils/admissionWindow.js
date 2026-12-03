@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.effectiveAdmission = effectiveAdmission;
+exports.sessionAdmission = sessionAdmission;
 exports.admissionState = admissionState;
 exports.formatAdmissionTime = formatAdmissionTime;
 exports.validateAdmissionInput = validateAdmissionInput;
@@ -19,6 +20,27 @@ function effectiveAdmission(event) {
     if (!opensAt || !closesAt)
         return null;
     return { opensAt, closesAt, opensAtIsDefault: !explicitOpen, closesAtIsDefault: !explicitClose };
+}
+/**
+ * A session admits from its own start to its own end (or its own check-in times). The one exception: when the event's check-in was set to
+ * open early (or close late), a session that begins with the event (or ends with it) follows the event, so early doors still work.
+ */
+function sessionAdmission(session, event) {
+    const own = effectiveAdmission(session);
+    // times that cover nothing (old records with the same start and end) are not a window: only the event's applies
+    if (!own || (own.opensAtIsDefault && own.closesAtIsDefault && own.opensAt >= own.closesAt))
+        return null;
+    if (!event)
+        return own;
+    const eventStart = asDate(event.schedule?.start);
+    const eventEnd = asDate(event.schedule?.end);
+    const early = asDate(event.admission?.opensAt);
+    const late = asDate(event.admission?.closesAt);
+    if (own.opensAtIsDefault && early && eventStart && early < own.opensAt && own.opensAt <= eventStart)
+        own.opensAt = early;
+    if (own.closesAtIsDefault && late && eventEnd && late > own.closesAt && own.closesAt >= eventEnd)
+        own.closesAt = late;
+    return own;
 }
 function admissionState(window, now) {
     if (now.getTime() < window.opensAt.getTime())
