@@ -39,6 +39,7 @@ async function renderTemplateForEvent(input) {
     const event = await (0, eventAccess_1.findManageableEvent)(input.eventId, input.userId, input.isAdmin ? 'ADMIN' : undefined);
     if (!event)
         throw new Error('EVENT_NOT_FOUND');
+    const spec = event.invitationType === 'BOTH' ? (0, uploadedTemplate_1.withPrintQr)(parsed.spec) : parsed.spec;
     const organizer = event.organizerId ? await User_1.User.findById(event.organizerId).select('profile.organizationName').lean() : null;
     const content = (0, invitationContent_1.buildInvitationContent)(event, [], null); // the same venue wording the invitation workflow prints
     const allTexts = (0, content_1.buildSpecTexts)({
@@ -50,25 +51,25 @@ async function renderTemplateForEvent(input) {
         locationSub: content.locationSub,
         isVirtual: event.format === 'VIRTUAL',
         organizerName: event.hostName?.trim() || (0, context_1.cardHostName)(organizer),
-        invitee: parsed.spec.kind === 'INVITATION' ? (0, cardInfo_1.cardGuestLines)(null, event.cardInfo, event.cardDisplay) : { name: undefined }
+        invitee: spec.kind === 'INVITATION' ? (0, cardInfo_1.cardGuestLines)(null, event.cardInfo, event.cardDisplay) : { name: undefined }
     });
     // the location left off the card is left off here too
     const texts = (0, cardDisplay_1.withoutHidden)(allTexts, (0, cardDisplay_1.cardDisplayOf)({ location: event.cardDisplay?.location }));
     let qr;
     let qrKind = 'NONE';
-    if (parsed.spec.kind === 'POSTER') {
+    if (spec.kind === 'POSTER') {
         if (input.registrationUrl) {
             qr = await qrcode_1.default.toBuffer(input.registrationUrl, { errorCorrectionLevel: 'H', margin: 4, width: 640 });
             qrKind = 'LINK';
         }
     }
-    else if (event.cardDisplay?.qr !== false && !parsed.spec.meta.plain) {
+    else if (event.cardDisplay?.qr !== false && !spec.meta.plain) {
         // the organizer chose to send the card without a QR code: the preview shows it the same way
         qr = await qrcode_1.default.toBuffer((0, qrPayload_1.previewSampleUrl)(), { errorCorrectionLevel: 'H', margin: 4, width: 640 });
         qrKind = 'SAMPLE';
     }
     const image = dataUrlToBuffer(await (0, resolveImageBase64_1.resolveImageKeyBase64)(event.media?.logoKey));
-    const rendered = await (0, specRenderer_1.renderDesignSpec)({ spec: parsed.spec, texts, qr, photo: image, logo: image });
+    const rendered = await (0, specRenderer_1.renderDesignSpec)({ spec, texts, qr, photo: image, logo: image });
     if (input.format === 'jpeg') {
         const body = await (0, sharp_1.default)(rendered.png).flatten({ background: '#ffffff' }).jpeg({ quality: 92, mozjpeg: true }).toBuffer();
         return { body, contentType: 'image/jpeg', qr: qrKind, warnings: rendered.warnings, width: rendered.width, height: rendered.height };

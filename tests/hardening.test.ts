@@ -385,7 +385,7 @@ describe('production hardening', () => {
 
   describe('H7 outgoing mail never carries markup from user-entered text', () => {
     const evil = '<img src=x onerror=alert(1)><a href="https://evil.test">Claim</a>';
-    it('the invitation email escapes the event title, guest name and venue', async () => {
+    it('the invitation email escapes the event title and venue, and does not name the guest', async () => {
       const ev = await mkEvent({ title: `Gala ${evil}`.slice(0, 100), location: { address: `Hall ${evil}` } });
       const g = await mkGuest(ev._id, { name: 'Ann <b>Bold</b>' });
       const r = await request(app).post(`/api/v1/events/${ev._id}/invitations/send`).set(auth(tOrg)).send({ inviteeIds: [String(g._id)], channel: 'EMAIL' });
@@ -394,7 +394,8 @@ describe('production hardening', () => {
       expect(html).not.toContain('<img src=x');
       expect(html).not.toContain('<b>Bold</b>');
       expect(html).not.toContain('href="https://evil.test"');
-      expect(html).toContain('&lt;b&gt;Bold&lt;/b&gt;');
+      expect(html).not.toContain('&lt;b&gt;Bold&lt;/b&gt;');
+      expect(html).toContain('&lt;img src=x');
     });
     it('account emails escape the person’s name', async () => {
       await request(app).post('/api/auth/register').send({ fullName: `Eve ${evil}`, email: 'eve.reg@x.test', password: PASSWORD });

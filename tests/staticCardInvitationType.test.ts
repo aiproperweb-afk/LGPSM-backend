@@ -1,6 +1,6 @@
 /**
- * An uploaded card (a static design) can only be sent: print-ready cards are drawn from a live template. So it is allowed only when the
- * invitation type is Digital only; Print only and Print and Digital both need a ready template.
+ * An uploaded card (a static design) may be used with Digital only and with Print and Digital both (where the guest's QR code is placed
+ * on it, so a printed card can be scanned). Print only needs a ready template.
  */
 import request from 'supertest';
 import mongoose from 'mongoose';
@@ -9,6 +9,8 @@ import app from '../src/app';
 import { User, Role } from '../src/models/User';
 import { Template } from '../src/models/Template';
 import { generateAccessToken } from '../src/utils/token';
+import { cardCarriesQr, loadCardContext } from '../src/services/cardTemplates/context';
+import { buildUploadedSpec } from '../src/services/cardTemplates/uploadedTemplate';
 
 jest.mock('../src/utils/email.provider', () => ({ sendEmail: jest.fn().mockResolvedValue(true) }));
 
@@ -51,14 +53,28 @@ describe('the host of an event', () => {
 });
 
 describe('uploaded card and invitation type', () => {
-  it('Digital only may use an uploaded card; Print only and Both may not', async () => {
-    const digital = await request(app).post('/api/v1/events').set(bearer()).send(body({ templateId: staticId, invitationType: 'DIGITAL' }));
-    expect(digital.status).toBe(201);
-    for (const type of ['PRINT', 'BOTH']) {
-      const res = await request(app).post('/api/v1/events').set(bearer()).send(body({ templateId: staticId, invitationType: type }));
-      expect(res.status).toBe(400);
-      expect(res.body.code ?? res.body.error?.code ?? JSON.stringify(res.body)).toMatch(/STATIC_CARD_NOT_ALLOWED|Digital only/);
+  it('Digital only and Both may use an uploaded card; Print only may not', async () => {
+    for (const type of ['DIGITAL', 'BOTH']) {
+      expect((await request(app).post('/api/v1/events').set(bearer()).send(body({ templateId: staticId, invitationType: type }))).status).toBe(201);
     }
+    const res = await request(app).post('/api/v1/events').set(bearer()).send(body({ templateId: staticId, invitationType: 'PRINT' }));
+    expect(res.status).toBe(400);
+    expect(res.body.code ?? res.body.error?.code ?? JSON.stringify(res.body)).toMatch(/STATIC_CARD_NOT_ALLOWED|Print only/);
+  });
+
+  it('places the guest QR on the uploaded picture for Both, and leaves it as it is for Digital only', async () => {
+    const owner: any = await User.findOne({ email: 'type-org@example.com' });
+    const spec = buildUploadedSpec(`media:${new mongoose.Types.ObjectId()}`, 1080, 1350);
+    const made = await Template.create({ name: 'With picture', cardDesign: 'CUSTOM', kind: 'INVITATION', ownerId: owner._id, isSystemTemplate: false, isPublished: true, isActive: true, designSpec: spec, templateData: { uploaded: true, layoutVersion: 2 } });
+    const event = { templateId: made._id, organizerId: owner._id, title: 'T' };
+
+    const digital = await loadCardContext({ ...event, invitationType: 'DIGITAL' });
+    expect(digital.designSpec?.elements).toEqual([]);
+    expect(cardCarriesQr({}, digital)).toBe(false);
+
+    const both = await loadCardContext({ ...event, invitationType: 'BOTH' });
+    expect(both.designSpec?.elements.map((e) => e.type)).toEqual(['qr']);
+    expect(cardCarriesQr({}, both)).toBe(true);
   });
 
   it('a ready template, or an uploaded design that keeps live details, works with every type', async () => {
@@ -72,10 +88,10 @@ describe('uploaded card and invitation type', () => {
     const made = await request(app).post('/api/v1/events').set(bearer()).send(body({ templateId: staticId, invitationType: 'DIGITAL' }));
     const id = made.body.data.eventId;
     expect((await request(app).patch(`/api/v1/events/${id}`).set(bearer()).send({ invitationType: 'PRINT' })).status).toBe(400);
-    expect((await request(app).patch(`/api/v1/events/${id}`).set(bearer()).send({ invitationType: 'BOTH' })).status).toBe(400);
+    expect((await request(app).patch(`/api/v1/events/${id}`).set(bearer()).send({ invitationType: 'BOTH' })).status).toBe(200);
     // switching the card at the same time makes it fine
     expect((await request(app).patch(`/api/v1/events/${id}`).set(bearer()).send({ invitationType: 'PRINT', templateId: dynamicId })).status).toBe(200);
-    // and an uploaded card cannot be put on it afterwards
+    // and an uploaded card cannot be put on a Print only event afterwards
     expect((await request(app).patch(`/api/v1/events/${id}`).set(bearer()).send({ templateId: staticId })).status).toBe(400);
   });
 });

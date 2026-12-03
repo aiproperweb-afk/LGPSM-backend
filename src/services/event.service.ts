@@ -94,11 +94,12 @@ async function assertTitleFitsTemplate(templateId: unknown, title: unknown): Pro
  * template. An event set to Print only or Print and Digital both therefore cannot use one.
  */
 async function assertTemplateFitsInvitationType(templateId: unknown, invitationType: unknown): Promise<void> {
-  if (invitationType !== 'PRINT' && invitationType !== 'BOTH') return;
+  // with "Print and Digital both" the guest's QR is placed on the uploaded picture (see withPrintQr); Print only keeps to ready templates
+  if (invitationType !== 'PRINT') return;
   if (!templateId || !mongoose.Types.ObjectId.isValid(String(templateId))) return;
   const t: any = await Template.findById(String(templateId)).select('templateData').lean();
   if (t?.templateData?.uploaded === true && t?.templateData?.dynamicDetails !== true) {
-    throw { statusCode: 400, code: 'STATIC_CARD_NOT_ALLOWED', message: 'An uploaded card can only be used when the invitation type is Digital only. For Print only or Print and Digital both, please choose a ready template.' };
+    throw { statusCode: 400, code: 'STATIC_CARD_NOT_ALLOWED', message: 'An uploaded card cannot be used for Print only. Choose Digital only or Print and Digital both, or choose a ready template.' };
   }
 }
 
@@ -331,7 +332,7 @@ export class EventService {
     if (updateData.title !== undefined || updateData.templateId) {
       await assertTitleFitsTemplate(updateData.templateId ?? (existingEvent.templateId as any)?._id ?? existingEvent.templateId, updateData.title ?? existingEvent.title);
     }
-    // a new type or a new template: an uploaded card cannot go with Print only or Print and Digital both
+    // a new type or a new template: an uploaded card cannot go with Print only
     if (updateData.invitationType !== undefined || updateData.templateId) {
       await assertTemplateFitsInvitationType(updateData.templateId ?? (existingEvent.templateId as any)?._id ?? existingEvent.templateId, updateData.invitationType ?? (existingEvent as any).invitationType);
     }

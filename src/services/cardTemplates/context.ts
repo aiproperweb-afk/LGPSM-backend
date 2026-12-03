@@ -1,4 +1,4 @@
-import { withCurrentLayout } from './uploadedTemplate';
+import { withCurrentLayout, withPrintQr } from './uploadedTemplate';
 import { Template } from '../../models/Template';
 import { Category } from '../../models/Category';
 import { User } from '../../models/User';
@@ -19,6 +19,7 @@ interface EventLike {
   title?: string;
   hostName?: string;
   templateId?: unknown;
+  invitationType?: string;
   organizerId?: unknown;
   categoryId?: unknown;
   subcategoryId?: unknown;
@@ -58,7 +59,7 @@ export async function loadCardContext(event: EventLike): Promise<CardContext> {
       (template.isActive !== false || (template as any).templateData?.retired === true) &&
       (!template.ownerId || (template.isSystemTemplate && template.isPublished !== false) || String(template.ownerId) === String(event.organizerId));
     const parsed = usable ? safeParseDesignSpec(template.designSpec) : null;
-    if (parsed?.ok && parsed.spec.kind === 'INVITATION') designSpec = parsed.spec;
+    if (parsed?.ok && parsed.spec.kind === 'INVITATION') designSpec = event.invitationType === 'BOTH' ? withPrintQr(parsed.spec) : parsed.spec;
     else {
       templateDesign = undefined;
       console.warn('[cards] A custom template could not be used for an event; using the default design for its type');
@@ -77,7 +78,7 @@ export async function loadCardContext(event: EventLike): Promise<CardContext> {
 
 /**
  * Does the card itself carry the guest's entry QR? Not when the organizer turned the QR off on the card, and not on an organizer's own
- * static design (the picture is sent exactly as it is). Then the guest's email and invitation page show the QR on its own.
+ * static design sent only digitally (the picture goes exactly as it is; with "Print and Digital both" the QR is placed on it). Then the guest's email and invitation page show the QR on its own.
  */
 export const cardCarriesQr = (event: { cardDisplay?: { qr?: boolean } | null }, context: { designSpec?: { meta?: { plain?: boolean } } | null }): boolean =>
   event.cardDisplay?.qr !== false && !context.designSpec?.meta?.plain;

@@ -55,8 +55,8 @@ describe('the top of the invitation email', () => {
     expect(e.html).not.toContain('cid:organizer-logo-');
     expect(e.html).not.toContain('cid:lgpsm-logo');
     expect(e.attachments.some((a) => String(a.cid).startsWith('organizer-logo-') || a.cid === 'lgpsm-logo')).toBe(false);
-    // the guest is named under the headline; their address is not shown
-    expect(e.html).toContain('>Guest</td>');
+    // neither the guest's name nor their address is shown: the card follows the headline
+    expect(e.html).not.toContain('>Guest</td>');
     expect(e.html).not.toContain('first@x.com');
     // the organizer is still named further down
     expect(e.html).toContain('Organized by <strong>Iconic Events</strong>');

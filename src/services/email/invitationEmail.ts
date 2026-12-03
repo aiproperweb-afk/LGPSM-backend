@@ -5,7 +5,8 @@ import { EmailIconKey, iconCid } from './emailImages';
 
 /**
  * The invitation (and reminder) email a guest receives, laid out the way Google's account notices are: a white page with one
- * thin-bordered sheet, a large headline and the guest's own chip (their name; no logo or organizer name above), the event's card design
+ * thin-bordered sheet, a large headline with nothing but the card design under it (no logo, avatar, guest name or address anywhere: a guest
+ * added without a name would otherwise be shown their own e-mail address), the event's card design
  * where those notices put their illustration, a soft blue note saying why the
  * guest got this email, a rounded details panel with an icon per line, an oval button, and a bordered entry-pass card.
  * Only inline-styled tables and PNG icons (attached by cid, see emailImages.ts) are used, so Gmail and phone apps render it as is.
@@ -73,8 +74,6 @@ export function invitationEmailSubject(eventTitle: string, isReminder = false): 
 export function buildInvitationEmail(input: InvitationEmailInput): string {
   const e = escapeHtml;
   const title = e(input.eventTitle);
-  const guest = e(input.inviteeName);
-  const initial = e((input.inviteeName.trim()[0] || '?').toUpperCase());
   const host = input.organizerName?.trim() ? e(input.organizerName.trim()) : '';
   const when = whenSentence(input.startIso, input.endIso);
   const venueLine = input.isVirtual ? 'Online' : [input.venue, input.locationSub].filter((v) => v && v.trim()).map((v) => e(v!.trim())).join(', ');
@@ -137,7 +136,7 @@ export function buildInvitationEmail(input: InvitationEmailInput): string {
   ].join('');
   const panelFoot = rsvpBy
     ? `Please reply by: ${b(e(longDate(rsvpBy)))}`
-    : `This invitation is personal to ${b(guest)}`;
+    : 'This invitation is personal to you';
 
   // ---- the entry pass ----
   const passLine = !showQr
@@ -182,15 +181,10 @@ export function buildInvitationEmail(input: InvitationEmailInput): string {
     <tr><td align="center" class="wrap" style="padding:24px 8px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="sheet" style="max-width:640px;background:#FFFFFF;border:1px solid ${LINE};border-radius:8px;">
 
-        <!-- headline and the guest's chip -->
+        <!-- headline -->
         <tr><td align="center" class="pad" style="padding:32px 24px 0 24px;">
-          <h1 style="margin:0 0 16px 0;font-family:${FONT};font-size:24px;line-height:1.35;font-weight:400;color:${INK};">${headline}</h1>
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center"><tr>
-            <td valign="middle" width="26" height="26" align="center" bgcolor="#0F3190" style="width:26px;height:26px;border-radius:13px;background:#0F3190;font-family:${FONT};font-size:13px;line-height:26px;color:#FFFFFF;">${initial}</td>
-            <td valign="middle" style="padding-left:10px;font-family:${FONT};font-size:14px;font-weight:500;color:${INK};">${guest}</td>
-          </tr></table>
+          <h1 style="margin:0;font-family:${FONT};font-size:24px;line-height:1.35;font-weight:400;color:${INK};">${headline}</h1>
         </td></tr>
-        <tr><td class="pad" style="padding:24px 24px 0 24px;"><div style="border-top:1px solid ${LINE};font-size:0;line-height:0;">&nbsp;</div></td></tr>
 
         ${input.cardCid ? `
         <!-- the event's own card design; tapping it opens it full screen on the invitation page -->
@@ -205,7 +199,7 @@ export function buildInvitationEmail(input: InvitationEmailInput): string {
             <tr>
               <td valign="top" width="24" class="note-i" style="padding:18px 0 18px 16px;">${icon('info')}</td>
               <td valign="top" class="note-t" style="padding:18px 16px 18px 12px;font-family:${FONT};font-size:15px;line-height:1.6;color:${INK};">
-                <p style="margin:0 0 12px 0;">${input.isReminder ? 'Hi' : 'Dear'} ${b(guest)},</p>
+                <p style="margin:0 0 12px 0;">${input.isReminder ? 'Hi' : 'Hello'},</p>
                 <p style="margin:0 0 12px 0;">${noteFirst}</p>
                 <p style="margin:0;">${noteSecond}</p>
               </td>
@@ -249,7 +243,7 @@ export function buildInvitationEmail(input: InvitationEmailInput): string {
             <!-- the guest's entry QR, large and on white so it scans from a phone screen -->
             <tr><td colspan="2" align="center" style="padding:0 20px 20px 20px;">
               <img src="cid:${input.qrCid}" alt="Your entry QR code" width="180" height="180" style="display:block;width:180px;height:180px;border:0;" />
-              <p style="margin:8px 0 0 0;font-family:${FONT};font-size:12px;color:${SOFT};">Your entry QR code &middot; for ${guest}</p>
+              <p style="margin:8px 0 0 0;font-family:${FONT};font-size:12px;color:${SOFT};">Your entry QR code</p>
             </td></tr>` : ''}
           </table>
         </td></tr>
@@ -262,7 +256,7 @@ export function buildInvitationEmail(input: InvitationEmailInput): string {
         <!-- footer -->
         <tr><td class="pad" style="padding:24px 24px 32px 24px;">
           <p style="margin:0;padding-top:16px;border-top:1px solid ${LINE};font-family:${FONT};font-size:12px;line-height:1.6;color:${SOFT};">
-            ${host ? `Organized by <strong>${host}</strong>` : 'Organized via <strong>LGPSM Platform</strong>'}. This invitation is personal to ${guest}.
+            ${host ? `Organized by <strong>${host}</strong>` : 'Organized via <strong>LGPSM Platform</strong>'}. This invitation is personal to you.
  ${showButton ? 'If the button does not work, open this link' : 'Your invitation page'}: <a href="${link}" target="_blank" style="color:${BLUE};word-break:break-all;">${link}</a>
           </p>
         </td></tr>

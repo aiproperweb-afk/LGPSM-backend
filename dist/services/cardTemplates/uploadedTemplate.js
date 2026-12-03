@@ -7,6 +7,7 @@ exports.UploadError = void 0;
 exports.presetFor = presetFor;
 exports.buildDynamicUploadedSpec = buildDynamicUploadedSpec;
 exports.buildUploadedSpec = buildUploadedSpec;
+exports.withPrintQr = withPrintQr;
 exports.titleCharLimit = titleCharLimit;
 exports.createUploadedTemplate = createUploadedTemplate;
 exports.shareAdminUpload = shareAdminUpload;
@@ -106,6 +107,23 @@ function buildDynamicUploadedSpec(imageKey, width, height, lightPicture = false,
 /** Organizer uploads: the finished design as it is, with the guest's QR code in the right place on it */
 function buildUploadedSpec(imageKey, width, height, zones = [], lightPicture = false) {
     return buildSpecFromZones(imageKey, width, height, zones, false, lightPicture);
+}
+/**
+ * "Print and Digital both" with an organizer's own design: a printed card has to be scannable at the door, so the guest's QR code is
+ * placed near the bottom of the picture, on a white frame. Any other design is returned unchanged.
+ */
+function withPrintQr(spec) {
+    if (!spec.meta?.plain || spec.meta.generator !== 'UPLOAD')
+        return spec;
+    const { width: W, height: H } = spec.canvas;
+    const side = Math.max(120, Math.min(1600, Math.round(0.24 * Math.min(W, H))));
+    const meta = { ...spec.meta };
+    delete meta.plain;
+    return (0, designSpec_1.parseDesignSpec)({
+        ...spec,
+        elements: [{ type: 'qr', purpose: 'INVITATION', id: 'qr', x: Math.round((W - side) / 2), y: H - Math.round(0.04 * H) - side, size: side, padding: 0.07, radius: 22, frameColor: '#FFFFFF' }],
+        meta
+    });
 }
 /** Is the picture bright where the details go (its bottom third)? Decides between dark and light text. */
 async function isLightAtBottom(imageKey, width, height) {

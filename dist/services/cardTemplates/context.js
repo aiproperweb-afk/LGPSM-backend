@@ -42,7 +42,7 @@ async function loadCardContext(event) {
             (!template.ownerId || (template.isSystemTemplate && template.isPublished !== false) || String(template.ownerId) === String(event.organizerId));
         const parsed = usable ? (0, designSpec_1.safeParseDesignSpec)(template.designSpec) : null;
         if (parsed?.ok && parsed.spec.kind === 'INVITATION')
-            designSpec = parsed.spec;
+            designSpec = event.invitationType === 'BOTH' ? (0, uploadedTemplate_1.withPrintQr)(parsed.spec) : parsed.spec;
         else {
             templateDesign = undefined;
             console.warn('[cards] A custom template could not be used for an event; using the default design for its type');
@@ -60,7 +60,7 @@ async function loadCardContext(event) {
 }
 /**
  * Does the card itself carry the guest's entry QR? Not when the organizer turned the QR off on the card, and not on an organizer's own
- * static design (the picture is sent exactly as it is). Then the guest's email and invitation page show the QR on its own.
+ * static design sent only digitally (the picture goes exactly as it is; with "Print and Digital both" the QR is placed on it). Then the guest's email and invitation page show the QR on its own.
  */
 const cardCarriesQr = (event, context) => event.cardDisplay?.qr !== false && !context.designSpec?.meta?.plain;
 exports.cardCarriesQr = cardCarriesQr;

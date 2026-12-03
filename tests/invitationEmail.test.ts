@@ -24,9 +24,9 @@ describe('the invitation email', () => {
     const html = buildInvitationEmail({ ...base, dietaryPreference: 'Vegetarian' });
     expect(html).toContain('<body style="margin:0;padding:0;background:#FFFFFF;">');
     expect(html).toContain("You're invited to Annual Leadership Summit 2026</h1>");
-    expect(html).toContain('>Sayan Ghosh</td>'); // the chip under the headline carries the guest's name, not their address
+    expect(html).not.toContain('Sayan Ghosh'); // the guest's name is not shown anywhere
     expect(html).not.toMatch(/[\w.]+@example\.com/);
-    expect(html).toContain('Dear <strong style="font-weight:700;color:#1F1F1F;">Sayan Ghosh</strong>');
+    expect(html).toContain('>Hello,</p>');
     expect(html).toContain('Iconic Events</strong> is delighted to invite you to');
     expect(html).toContain('background:#D3E3FD;border-radius:16px'); // the blue note
     expect(html).toContain('background:#F8FAFD;border-radius:24px'); // the details panel
@@ -48,8 +48,14 @@ describe('the invitation email', () => {
     expect(top).not.toContain('<img');
     expect(top).not.toContain('Iconic Events');
     expect(html).not.toContain('lgpsm-logo');
-    // what a person typed in their name is escaped in the chip too
-    expect(buildInvitationEmail({ ...base, inviteeName: '<img src=x>' })).not.toContain('<img src=x>');
+  });
+
+  it('shows only the headline above the card: no avatar, name or address, even for a guest added by address alone', () => {
+    const html = buildInvitationEmail({ ...base, inviteeName: 'someone@example.org' });
+    expect(html).not.toContain('someone@example.org');
+    const between = html.slice(html.indexOf('</h1>'), html.indexOf('cid:card-1'));
+    expect(between).not.toContain('border-radius:13px');
+    expect(between).not.toContain('border-top:1px solid');
   });
 
   it('shows a food preference only once the guest has chosen one; before that it says where to choose', () => {
@@ -89,7 +95,7 @@ describe('the invitation email', () => {
     expect(html).not.toContain('<script>x</script>');
     expect(html).not.toContain('<img src=x');
     expect(html).not.toContain('<b>Org</b>');
-    expect(html).toContain('A &amp; B');
+    expect(html).not.toContain('A &amp; B'); // the name is not shown at all;
   });
 
   it('a reminder says so, and the RSVP date is asked for in the invitation only', () => {
