@@ -56,7 +56,7 @@ beforeEach(async () => {
   org = await User.create({ fullName: 'Asha Org', email: 'asha@x.com', phone: '919800000001', role: Role.ORGANIZER, isActive: true });
   admin = await User.create({ fullName: 'Admin', email: 'root@x.com', role: Role.ADMIN, isActive: true });
   const cat = await Category.create({ name: 'Corporate', isActive: true });
-  ev = await Event.create({ organizerId: org._id, title: 'Summit', description: 'd', categoryId: cat._id, format: 'PHYSICAL', status: 'PUBLISHED', contactNumber: '9007000891', location: { address: 'Kolkata' }, schedule: { start: new Date(Date.now() + 10 * day), end: new Date(Date.now() + 10 * day + hour) }, pricing: { ratePerInvitee: 3, currency: 'INR', lockedAt: new Date() } });
+  ev = await Event.create({ organizerId: org._id, title: 'Summit', description: 'd', categoryId: cat._id, format: 'PHYSICAL', status: 'PUBLISHED', contactNumber: '9007000891', location: { address: 'Kolkata' }, schedule: { start: new Date(Date.now() + 10 * day), end: new Date(Date.now() + 10 * day + hour) }, pricing: { ratePerInvitee: 3, currency: 'INR', lockedAt: new Date(), model: 'SINGLE' } });
   sendSpy = jest.spyOn(whatsappService, 'sendInvitationWhatsApp').mockResolvedValue({ messageId: 'wamid.ok', mediaId: 'media.ok' });
   mail.mockClear();
 });

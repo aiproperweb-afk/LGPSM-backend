@@ -1,4 +1,5 @@
 import { PLATFORM_CURRENCY } from '../constants/currency';
+import { ChannelRates, DEFAULT_CHANNEL_RATES, RATE_KEYS } from './channelPricing';
 import { cached } from '../infra/cache';
 import mongoose from 'mongoose';
 import { User } from '../models/User';
@@ -10,6 +11,26 @@ import { Invitation, InvitationDeliveryStatus } from '../models/Invitation';
 import { Order, OrderStatus } from '../models/Order';
 
 const KEY = 'global';
+
+/** The platform's price for each channel: what the administrator saved, otherwise the decided defaults. DEFAULT_RATE_PER_INVITEE (used by
+ *  the automated tests, 0 = free) replaces every default when set. */
+function platformChannelRates(settings: any): ChannelRates {
+  const saved = settings?.pricing?.channelRates;
+  if (saved && RATE_KEYS.every((k) => Number.isFinite(saved[k]))) return { email: saved.email, whatsapp: saved.whatsapp, all: saved.all, card: saved.card };
+  const env = process.env.DEFAULT_RATE_PER_INVITEE;
+  const n = env === undefined || env.trim() === '' ? NaN : Number(env);
+  if (Number.isFinite(n) && n >= 0) return { email: n, whatsapp: n, all: n, card: n };
+  return { ...DEFAULT_CHANNEL_RATES };
+}
+
+/** An organizer's own prices: set per channel, or (an earlier single special price) on WhatsApp, both and cards, with email at the platform's */
+function organizerRates(user: any, platform: ChannelRates): ChannelRates | null {
+  const own = user?.customRates;
+  if (own && RATE_KEYS.every((k) => Number.isFinite(own[k]))) return { email: own.email, whatsapp: own.whatsapp, all: own.all, card: own.card };
+  const single = user?.customRatePerInvitee;
+  if (typeof single === 'number' && Number.isFinite(single) && single >= 0) return { email: platform.email, whatsapp: single, all: single, card: single };
+  return null;
+}
 
 /** What an organizer is charged per invitee until an administrator sets a rate (Settings > Price Rate): invitations are never free by accident.
  *  DEFAULT_RATE_PER_INVITEE changes it (0 = free until a rate is set; the automated tests use that). */
@@ -83,6 +104,7 @@ export const platformSettingsService = {
     const history = await PriceRateChange.find().sort({ createdAt: -1 }).limit(100).populate('changedBy', 'fullName email').lean();
     return {
       ratePerInvitee: platformRate(settings),
+      channelRates: platformChannelRates(settings),
       gstPercent: settings.pricing?.gstPercent ?? 18,
       currency: PLATFORM_CURRENCY,
       updatedAt: settings.pricing?.updatedAt || null,
@@ -109,7 +131,8 @@ export const platformSettingsService = {
         $and: [{ organizerId: { $nin: ownRate } }, ...(organizerId ? [{ organizerId: new mongoose.Types.ObjectId(organizerId) }] : [])],
         'pricing.ratePerInvitee': { $ne: ratePerInvitee }
       },
-      { $set: { pricing: { ratePerInvitee, currency: PLATFORM_CURRENCY, lockedAt: new Date() } } },
+      // (field by field: which pricing rules the event is under stays with it)
+      { $set: { 'pricing.ratePerInvitee': ratePerInvitee, 'pricing.currency': PLATFORM_CURRENCY, 'pricing.lockedAt': new Date() } },
       // (not a change to the event itself: an open edit form must not be told the event was changed under it)
       { timestamps: false }
     );
@@ -119,6 +142,9 @@ export const platformSettingsService = {
   // The new rate applies to new events and to existing ones with nothing sent yet; events already sent keep their rate
   async updateRate(actorId: string, ratePerInvitee: number) {
     const settings = await load();
+    const rates = platformChannelRates(settings);
+    // (an earlier admin screen saves one number: it is the WhatsApp price, and "both" stays above it)
+    await PlatformSettings.updateOne({ key: KEY }, { $set: { 'pricing.channelRates': { ...rates, whatsapp: ratePerInvitee, all: rates.all > ratePerInvitee ? rates.all : ratePerInvitee + 1 } } });
     const previous = settings.pricing?.ratePerInvitee ?? null;
     if (previous !== null && Math.abs(previous - ratePerInvitee) < 0.00001) {
       // saved again unchanged: nothing to record, but events that missed the rate are brought to it
@@ -133,6 +159,35 @@ export const platformSettingsService = {
     await PriceRateChange.create({ previousRate: previous, newRate: ratePerInvitee, currency, changedBy: actorId });
     await this.applyRateToUnsentEvents(ratePerInvitee);
     return this.getPricing();
+  },
+
+  /** The administrator's price for each channel. Events with nothing sent or paid follow it; the others keep what they were sent at. */
+  async updateChannelRates(actorId: string, rates: ChannelRates) {
+    const settings = await load();
+    const previous = platformChannelRates(settings);
+    await PlatformSettings.updateOne(
+      { key: KEY },
+      { $set: { 'pricing.channelRates': rates, 'pricing.ratePerInvitee': rates.whatsapp, 'pricing.updatedAt': new Date(), 'pricing.updatedBy': new mongoose.Types.ObjectId(actorId) } }
+    );
+    if (previous.whatsapp !== rates.whatsapp) await PriceRateChange.create({ previousRate: previous.whatsapp, newRate: rates.whatsapp, currency: PLATFORM_CURRENCY, changedBy: actorId });
+    return this.getPricing();
+  },
+
+  /** What applies to this organizer now: their own prices when an administrator set them, otherwise the platform's */
+  async channelRatesFor(organizerId: unknown): Promise<{ rates: ChannelRates; custom: boolean; defaults: ChannelRates }> {
+    const defaults = platformChannelRates(await loadCached());
+    const user = organizerId && mongoose.Types.ObjectId.isValid(String(organizerId))
+      ? await User.findById(String(organizerId)).select('customRates customRatePerInvitee').lean() : null;
+    const own = organizerRates(user, defaults);
+    return { rates: own ?? defaults, custom: own !== null, defaults };
+  },
+
+  async setOrganizerChannelRates(organizerId: string, rates: ChannelRates | null) {
+    await User.updateOne({ _id: organizerId, role: 'ORGANIZER' }, rates
+      ? { $set: { customRates: rates, customRatePerInvitee: rates.whatsapp } }
+      : { $set: { customRatePerInvitee: null }, $unset: { customRates: 1 } });
+    if (!rates) await this.applyRateToUnsentEvents(platformRate(await load()), organizerId);
+    return this.rateForOrganizer(organizerId);
   },
 
   /** GST (%) added to every bill; the current value applies to bills made from now on */
@@ -169,11 +224,16 @@ export const platformSettingsService = {
   async rateForOrganizer(organizerId: unknown) {
     const settings = await loadCached();
     const custom = await this.customRateOf(organizerId);
-    return { customRate: custom, defaultRate: platformRate(settings), effectiveRate: custom ?? platformRate(settings), currency: PLATFORM_CURRENCY };
+    const channel = await this.channelRatesFor(organizerId);
+    return {
+      customRate: custom, defaultRate: platformRate(settings), effectiveRate: custom ?? platformRate(settings), currency: PLATFORM_CURRENCY,
+      channelRates: channel.rates, defaultChannelRates: channel.defaults, customChannelRates: channel.custom
+    };
   },
 
   async setOrganizerRate(actorId: string, organizerId: string, rate: number | null) {
-    await User.updateOne({ _id: organizerId, role: 'ORGANIZER' }, { $set: { customRatePerInvitee: rate } });
+    // (a single special price replaces per-channel ones)
+    await User.updateOne({ _id: organizerId, role: 'ORGANIZER' }, { $set: { customRatePerInvitee: rate }, $unset: { customRates: 1 } });
     // back on the platform rate: their events with nothing sent take it
     if (rate === null) await this.applyRateToUnsentEvents(platformRate(await load()), organizerId);
     return this.rateForOrganizer(organizerId);

@@ -4,6 +4,7 @@ import { authenticate } from '../middlewares/authenticate';
 import { authorizeRoles } from '../middlewares/authorizeRoles';
 import { Role } from '../models/User';
 import { platformSettingsController } from '../controllers/platformSettings.controller';
+import { platformSettingsService } from '../services/platformSettings.service';
 import { eventFeaturesSchema, notificationPreferencesSchema, pricingSchema, gstSchema } from '../validators/platformSettings.validator';
 
 const validate = (schema: ZodSchema) => (req: Request, res: Response, next: NextFunction) => {
@@ -16,6 +17,15 @@ const validate = (schema: ZodSchema) => (req: Request, res: Response, next: Next
 };
 
 const router = Router();
+// the platform's prices and GST, for the public pricing section: nothing about any account
+router.get('/public-pricing', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const p = await platformSettingsService.getPricing();
+    res.status(200).json({ success: true, data: { channelRates: p.channelRates, gstPercent: p.gstPercent, currency: p.currency } });
+  } catch (error) {
+    next(error);
+  }
+});
 router.use(authenticate);
 
 // Organizers read event features so the event form only offers what the admin allows

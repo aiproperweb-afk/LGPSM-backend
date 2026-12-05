@@ -40,15 +40,15 @@ router.get('/billing/events', organizerOnly, async (req: Request, res: Response)
 router.get('/billing/rate', organizerOnly, perUserLimit('billing-rate', { windowMs: 60_000, max: 60 }), async (req: Request, res: Response) => {
   try {
     const [rate, gstPercent] = await Promise.all([platformSettingsService.rateForOrganizer((req as any).user.userId), platformSettingsService.gstPercent()]);
-    return res.json({ success: true, data: { ratePerInvitee: rate.effectiveRate, gstPercent, custom: rate.customRate !== null, currency: rate.currency } });
+    return res.json({ success: true, data: { ratePerInvitee: rate.channelRates.whatsapp, rates: rate.channelRates, gstPercent, custom: rate.customChannelRates, currency: rate.currency } });
   } catch (e) { return fail(res, e); }
 });
 
 // Starts a Razorpay payment for what is due on one event; the client then confirms it through POST /payments/verify
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/);
-// `channel` is how the invitations would go (email is free); `purpose: "CARDS"` is a printed card download
+// `channel` is how the invitations would go; `purpose: "CARDS"` is a printed card download
 const payBody = z.object({ eventId: objectId, inviteeIds: z.array(objectId).max(5000).optional(), channel: z.enum(['EMAIL', 'WHATSAPP', 'BOTH']).optional(), purpose: z.literal('CARDS').optional() });
-const purposeOf = (b: { channel?: string; purpose?: string }) => (b.purpose === 'CARDS' || !b.channel ? 'CARDS' as const : b.channel === 'EMAIL' ? 'EMAIL' as const : 'WHATSAPP' as const);
+const purposeOf = (b: { channel?: 'EMAIL' | 'WHATSAPP' | 'BOTH'; purpose?: string }) => (b.purpose === 'CARDS' || !b.channel ? 'CARDS' as const : b.channel);
 
 // an organizer's own bill; an administrator may look at it too (to ask the organizer to pay), but never pays it
 router.post('/billing/quote', authenticate, authorizeRoles(Role.ORGANIZER, Role.ADMIN), perUserLimit('billing-quote', { windowMs: 60_000, max: 60 }), async (req: Request, res: Response) => {
@@ -65,19 +65,19 @@ router.post('/billing/request', authenticate, authorizeRoles(Role.ADMIN), perUse
   const parsed = payBody.safeParse(req.body);
   if (!parsed.success || !parsed.data.inviteeIds?.length) return res.status(400).json({ success: false, message: 'A valid eventId and the guests are required.' });
   try {
-    return res.status(201).json({ success: true, data: await billingService.requestPayment((req as any).user.userId, parsed.data.eventId, parsed.data.inviteeIds) });
+    return res.status(201).json({ success: true, data: await billingService.requestPayment((req as any).user.userId, parsed.data.eventId, parsed.data.inviteeIds, parsed.data.channel) });
   } catch (e) { return fail(res, e); }
 });
 
 // An administrator records that the organizer paid outside the platform: everything owed so far, with the guests about to be invited
-const settleBody = z.object({ eventId: objectId, inviteeIds: z.array(objectId).max(5000).optional(), note: z.string().trim().max(300).optional() });
+const settleBody = z.object({ eventId: objectId, inviteeIds: z.array(objectId).max(5000).optional(), note: z.string().trim().max(300).optional(), channel: z.enum(['EMAIL', 'WHATSAPP', 'BOTH']).optional() });
 router.post('/billing/settle', authenticate, authorizeRoles(Role.ADMIN), perUserLimit('billing-settle', { windowMs: 60_000, max: 20 }), dedupeWindow('billing-settle', 3_000),
   auditAction({ action: 'PAYMENT_SETTLED_OFFLINE', entityType: 'Event', entityParam: undefined, critical: true, describe: 'Offline payment recorded for an event', meta: (req, body) => ({ eventId: req.body?.eventId, amount: body?.data?.total, invitees: body?.data?.invitees, invoice: body?.data?.invoiceNumber, note: req.body?.note }) }),
   async (req: Request, res: Response) => {
     const parsed = settleBody.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ success: false, message: 'A valid eventId is required, and the note may be up to 300 characters.' });
     try {
-      return res.status(201).json({ success: true, data: await billingService.settleOffline((req as any).user.userId, parsed.data.eventId, parsed.data.inviteeIds || [], parsed.data.note) });
+      return res.status(201).json({ success: true, data: await billingService.settleOffline((req as any).user.userId, parsed.data.eventId, parsed.data.inviteeIds || [], parsed.data.note, parsed.data.channel) });
     } catch (e) { return fail(res, e); }
   });
 

@@ -16,17 +16,21 @@ import { invoiceRepository } from '../repositories/invoice.repository';
 import { deadlineLabel } from '../utils/deadline';
 import { platformSettingsService } from './platformSettings.service';
 import { createRazorpayOrder, getRazorpayCredentials } from './payment.service';
+import { BillPurpose, ChannelRates, Got, RATE_KEYS, nothing, paise, planCharge, unpaidGuests, valueOf, wantedBy, union } from './channelPricing';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-// Email invitations are free. The charge is per guest invited on WhatsApp (or whose print-ready card was made):
-// guests x the rate locked on the event, plus GST at the platform's current percentage.
-// Payments are counted in guests (not rupees) so a changing GST never makes old payments look short or over:
+// Two sets of rules, chosen per event (event.pricing.model):
+//  CHANNEL (every event with nothing sent or paid when per-channel prices arrived, and every new one): nothing is free. Email, WhatsApp,
+//  both together and printed cards each have a price per guest (services/channelPricing.ts). What is paid and used is counted in money
+//  before GST, so a changing GST never makes old payments look short or over.
+//  SINGLE (events that already had sends or payments): the earlier rules, kept as they were charged. Email is free; the charge is per guest
+//  invited on WhatsApp (or whose print-ready card was made) at the one rate locked on the event, plus GST.
+// In SINGLE, payments are counted in guests (not rupees):
 //   covered = guests already paid for;  used = guests who really got a WhatsApp invitation or a card.
 // Guests paid for but not used yet are credit that the next send uses up (e.g. a send that partly failed).
 
-/** What is being asked for: a WhatsApp invitation (guests with a mobile number) or printed cards (any guest) */
-export type BillPurpose = 'WHATSAPP' | 'CARDS';
+export type { BillPurpose };
 
 const hasMobile = (mobile?: string | null) => whatsappService.normalizePhoneNumber(mobile || undefined).length >= 10;
 
@@ -60,7 +64,7 @@ async function eventState(event: any) {
     const current = await platformSettingsService.currentRateSnapshot();
     if (current.ratePerInvitee && current.ratePerInvitee > 0) {
       rate = current.ratePerInvitee;
-      await Event.updateOne({ _id: event._id, $or: [{ 'pricing.ratePerInvitee': null }, { 'pricing.ratePerInvitee': { $exists: false } }, { 'pricing.ratePerInvitee': 0 }] }, { $set: { pricing: current } });
+      await Event.updateOne({ _id: event._id, $or: [{ 'pricing.ratePerInvitee': null }, { 'pricing.ratePerInvitee': { $exists: false } }, { 'pricing.ratePerInvitee': 0 }] }, { $set: { pricing: { ...current, model: 'SINGLE' } } }, { timestamps: false });
     }
   }
   // an event under an administrator's own account is the platform's own: there is nobody to bill
@@ -89,7 +93,7 @@ export function priceFor(invitees: number, rate: number, gstPercent: number) {
 
 // How many of the chosen guests would be newly billed: those not billed yet (for WhatsApp, only those with a mobile number, as the others
 // get nothing on WhatsApp), after using up guests already paid for
-async function billableFor(event: any, inviteeIds: string[], purpose: BillPurpose, known?: Awaited<ReturnType<typeof eventState>>) {
+async function billableFor(event: any, inviteeIds: string[], purpose: 'WHATSAPP' | 'CARDS', known?: Awaited<ReturnType<typeof eventState>>) {
   const st = known ?? (await eventState(event));
   const guests: any[] = await Invitee.find({ eventId: event._id, _id: { $in: inviteeIds } }).select('mobile').lean();
   const toSend = guests.filter((g) => !st.billed.has(String(g._id)) && (purpose === 'CARDS' || hasMobile(g.mobile))).length;
@@ -138,16 +142,181 @@ async function owedWith(event: any, inviteeIds: string[]) {
   return { rate: st.rate, invitees: Math.max(0, st.sent - st.covered) + further };
 }
 
+const hasEmail = (email?: string | null) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+
+/** One guest and what is about to be done for them */
+export interface Ask { id: string; purpose: BillPurpose }
+
+/**
+ * Which rules an event is billed under. Decided once and written on the event: an event that already had an invitation sent, a card made,
+ * a payment, a payment request or a Pay Later keeps the SINGLE rules; everything else is priced per channel.
+ */
+export async function pricingModelOf(event: any): Promise<'SINGLE' | 'CHANNEL'> {
+  if (event.pricing?.model) return event.pricing.model;
+  const used = !!event.payLater?.setAt || !!event.paymentRequest?.inviteeIds?.length
+    || !!(await Invitation.exists({ eventId: event._id, status: InvitationDeliveryStatus.SENT }))
+    || !!(await Invitee.findOne({ eventId: event._id, cardDownloadedAt: { $ne: null } }).setOptions({ includeArchived: true } as any).select('_id').lean())
+    || !!(await Order.exists({ eventId: event._id, kind: 'EVENT_BILL', status: OrderStatus.PAID }));
+  const model = used ? 'SINGLE' : 'CHANNEL';
+  await Event.updateOne({ _id: event._id, 'pricing.model': { $exists: false } }, { $set: { 'pricing.model': model } }, { timestamps: false });
+  event.pricing = { ...(event.pricing || {}), model };
+  return model;
+}
+
+/** What each guest has really received: only deliveries that went through, and cards that were made */
+async function receivedByGuest(eventId: unknown): Promise<Map<string, Got>> {
+  const id = new mongoose.Types.ObjectId(String(eventId));
+  const [sent, printed] = await Promise.all([
+    Invitation.find({ eventId: id, $or: [{ emailStatus: InvitationDeliveryStatus.SENT }, { whatsappStatus: InvitationDeliveryStatus.SENT }, { status: InvitationDeliveryStatus.SENT }] }).select('inviteeId channel status emailStatus whatsappStatus').lean(),
+    Invitee.find({ eventId: id, cardDownloadedAt: { $ne: null } }).setOptions({ includeArchived: true } as any).select('_id').lean()
+  ]);
+  const out = new Map<string, Got>();
+  const of = (guest: unknown) => {
+    const key = String(guest);
+    if (!out.has(key)) out.set(key, nothing());
+    return out.get(key)!;
+  };
+  for (const i of sent as any[]) {
+    const e = i.emailStatus === InvitationDeliveryStatus.SENT || (i.channel === DeliveryChannel.EMAIL && i.status === InvitationDeliveryStatus.SENT);
+    const w = i.whatsappStatus === InvitationDeliveryStatus.SENT || (i.channel === DeliveryChannel.WHATSAPP && i.status === InvitationDeliveryStatus.SENT);
+    if (!e && !w) continue;
+    const got = of(i.inviteeId);
+    got.e ||= e;
+    got.w ||= w;
+  }
+  for (const g of printed as any[]) of(g._id).c = true;
+  return out;
+}
+
+/**
+ * An event's per-channel position. Prices follow the administrator (the organizer's own, else the platform's) until the first send or
+ * payment, and from then on stay as they were on the event.
+ */
+async function channelState(event: any) {
+  const [received, paid, adminOwned] = await Promise.all([
+    receivedByGuest(event._id),
+    Order.aggregate([{ $match: { eventId: event._id, kind: 'EVENT_BILL', status: OrderStatus.PAID } }, { $group: { _id: null, amount: { $sum: '$amount' }, subtotal: { $sum: '$subtotal' }, dueSubtotal: { $sum: { $cond: [{ $eq: ['$forDue', true] }, '$subtotal', 0] } } } }]),
+    User.exists({ _id: event.organizerId, role: Role.ADMIN })
+  ]);
+  const covered = paise(paid[0]?.subtotal || 0);
+  const stored: ChannelRates | undefined = event.pricing?.rates?.email !== undefined ? event.pricing.rates : undefined;
+  const started = received.size > 0 || covered > 0 || !!event.payLater?.setAt;
+  let rates: ChannelRates;
+  if (started && stored) rates = { email: stored.email, whatsapp: stored.whatsapp, all: stored.all, card: stored.card };
+  else {
+    rates = (await platformSettingsService.channelRatesFor(event.organizerId)).rates;
+    if (!stored || RATE_KEYS.some((k) => stored[k] !== rates[k])) {
+      // only the per-channel prices are written: what was recorded earlier on the event stays as it was
+      await Event.updateOne({ _id: event._id }, { $set: { 'pricing.rates': rates } }, { timestamps: false });
+      event.pricing = { ...(event.pricing || {}), rates };
+    }
+  }
+  // an event under an administrator's own account is the platform's own: there is nobody to bill; so is one where every price is 0
+  const priced = !adminOwned && RATE_KEYS.some((k) => rates[k] > 0);
+  const used = priced ? [...received.values()].reduce((sum, g) => sum + valueOf(g, rates), 0) : 0;
+  // Pay Later: what was sent on credit and is still owed does not eat the credit of a later payment for new guests
+  const owedOnCredit = Math.max(0, Math.min(paise(event.payLater?.amount || 0), used) - paise(paid[0]?.dueSubtotal || 0));
+  return { rates, priced, received, used, covered, credit: Math.max(0, covered - (used - owedOnCredit)), paidAmount: round2(paid[0]?.amount || 0) };
+}
+type ChannelState = Awaited<ReturnType<typeof channelState>>;
+
+/** The charge for doing these things now: only what each guest has not had yet, after money already paid */
+async function channelPlan(event: any, asks: Ask[], st: ChannelState) {
+  const guests: any[] = await Invitee.find({ eventId: event._id, _id: { $in: asks.map((a) => a.id) } }).select('email mobile').lean();
+  const byId = new Map(guests.map((g) => [String(g._id), g]));
+  const whatsappReady = whatsappService.isConfigured();
+  const wanted = new Map<string, Got>();
+  for (const { id, purpose } of asks) {
+    const g = byId.get(String(id));
+    if (!g) continue;
+    const next = wantedBy(purpose, { email: hasEmail(g.email), mobile: hasMobile(g.mobile) }, whatsappReady);
+    wanted.set(String(id), union(wanted.get(String(id)) || nothing(), next));
+  }
+  const rows = st.priced ? [...wanted].map(([id, want]) => ({ have: st.received.get(id) || nothing(), want })) : [];
+  return planCharge(rows, st.rates, st.credit);
+}
+
+/** What an administrator asked the organizer to pay for, as asks */
+const requestedAsks = (event: any): Ask[] => {
+  const items: any[] = event.paymentRequest?.items?.length ? event.paymentRequest.items : (event.paymentRequest?.inviteeIds || []).map((inviteeId: unknown) => ({ inviteeId, channel: 'WHATSAPP' }));
+  return items.map((i) => ({ id: String(i.inviteeId), purpose: i.channel as BillPurpose }));
+};
+
+/** Everything owed on a per-channel event: what was received and not paid, plus (optionally) these further asks */
+async function channelOwed(event: any, st: ChannelState, further: Ask[]) {
+  const unpaid = st.priced ? Math.max(0, st.used - st.covered) : 0;
+  const unpaidCount = unpaid > 0 ? Math.max(1, unpaidGuests([...st.received.values()], st.rates, st.covered)) : 0;
+  const plan = further.length ? await channelPlan(event, further, st) : null;
+  return { subtotalPaise: unpaid + (plan?.billable || 0), guests: unpaidCount + (plan?.invitees || 0), requested: plan?.invitees || 0 };
+}
+
+/** subtotal + GST, in the shape every bill screen reads. `rate` is the price per guest when one price applies, else the headline one. */
+function moneyFor(invitees: number, subtotalPaise: number, rate: number, gstPercent: number) {
+  const subtotal = subtotalPaise / 100;
+  const tax = round2((subtotal * gstPercent) / 100);
+  return { invitees, rate, subtotal, gstPercent, tax, total: round2(subtotal + tax), currency: PLATFORM_CURRENCY };
+}
+
+const headline = (rates: ChannelRates, purpose: BillPurpose) => (purpose === 'EMAIL' ? rates.email : purpose === 'WHATSAPP' ? rates.whatsapp : purpose === 'BOTH' ? rates.all : rates.card);
+
+async function channelEventBill(event: any, gstPercent: number) {
+  const st = await channelState(event);
+  const owed = await channelOwed(event, st, requestedAsks(event));
+  const due = moneyFor(owed.guests, owed.subtotalPaise, st.rates.whatsapp, gstPercent);
+  return {
+    eventId: String(event._id),
+    eventName: event.title,
+    eventStart: event.schedule?.start,
+    invitesSent: st.received.size,
+    requestedInvitees: owed.requested,
+    pricingModel: 'CHANNEL' as const,
+    ratePerInvitee: st.priced ? st.rates.whatsapp : null,
+    rates: st.priced ? st.rates : null,
+    gstPercent,
+    paid: st.paidAmount,
+    dueInvitees: owed.guests,
+    dueSubtotal: due.subtotal,
+    dueTax: due.tax,
+    due: due.total,
+    currency: PLATFORM_CURRENCY,
+    ...(event.payLater?.setAt && owed.guests > 0 ? { payBy: event.schedule?.end, overdue: new Date(event.schedule?.end).getTime() < Date.now() } : {})
+  };
+}
+
+/** What an event has used, for the administrator's earnings view (per-channel events) */
+export async function channelEarnings(event: any) {
+  const st = await channelState(event);
+  return { invites: st.received.size, rate: st.priced ? st.rates.whatsapp : null, rates: st.priced ? st.rates : null, amount: st.priced ? st.used / 100 : null };
+}
+
 export const billingService = {
+  /** Settles which rules an event is under; called before anything that would otherwise look like earlier activity */
+  pricingModelOf: (event: any) => pricingModelOf(event),
+
   /**
    * A WhatsApp invitation or a printed card is paid for before it happens: refuses (PAYMENT_REQUIRED) when the event has a rate and the chosen
    * guests are not covered by payments already made. The screens show the bill first, but the server is what keeps one from going out unpaid,
    * whichever screen or tool asks. Email is free, and nothing is charged for WhatsApp while the server cannot send it.
    */
   async assertPaidFor(event: any, inviteeIds: string[], purpose: BillPurpose): Promise<void> {
-    if (purpose === 'WHATSAPP' && !whatsappService.isConfigured()) return;
-    const b = await billableFor(event, inviteeIds, purpose);
-    if (b.rate !== null && b.billable > 0) throw Object.assign(new Error('PAYMENT_REQUIRED'), { billable: b.billable });
+    await this.assertAsksPaid(event, inviteeIds.map((id) => ({ id, purpose })));
+  },
+
+  /** The same for a mix of channels (a resend goes out on each invitation's own channel) */
+  async assertAsksPaid(event: any, asks: Ask[]): Promise<void> {
+    if ((await pricingModelOf(event)) === 'CHANNEL') {
+      const plan = await channelPlan(event, asks, await channelState(event));
+      if (plan.billable > 0) throw Object.assign(new Error('PAYMENT_REQUIRED'), { billable: plan.invitees });
+      return;
+    }
+    // SINGLE: only WhatsApp (also as part of "both") and cards are charged
+    const cards = asks.filter((a) => a.purpose === 'CARDS').map((a) => a.id);
+    const whatsapp = asks.filter((a) => a.purpose === 'WHATSAPP' || a.purpose === 'BOTH').map((a) => a.id);
+    for (const [ids, purpose] of [[cards, 'CARDS'], [whatsappService.isConfigured() ? whatsapp : [], 'WHATSAPP']] as const) {
+      if (!ids.length) continue;
+      const b = await billableFor(event, ids, purpose);
+      if (b.rate !== null && b.billable > 0) throw Object.assign(new Error('PAYMENT_REQUIRED'), { billable: b.billable });
+    }
   },
 
   /** The organizer's events with what is billed, paid and due for each. */
@@ -160,7 +329,7 @@ export const billingService = {
     // a cancelled event has nothing left to pay, except what was sent on Pay Later; its past payments still count below
     const events = all.filter((e: any) => e.status !== 'CANCELLED' || e.payLater?.setAt);
     const rows = [];
-    for (const e of events) rows.push(await eventBill(e, gst));
+    for (const e of events) rows.push((await pricingModelOf(e)) === 'CHANNEL' ? await channelEventBill(e, gst) : await eventBill(e, gst));
     const shown = rows.filter((r) => r.invitesSent > 0 || r.paid > 0 || r.dueInvitees > 0);
     // the payments themselves (only ones that went through), newest first: the dashboard's "this month" and "last billed" come from these
     const titleOf = new Map<string, string>(all.map((e: any) => [String(e._id), e.title]));
@@ -186,29 +355,49 @@ export const billingService = {
    * The bill for the chosen guests: guests x rate, GST, total. Nothing is created. Email is free; `organizerId` null is an administrator
    * looking at the organizer's bill.
    */
-  async quote(organizerId: string | null, eventId: string, inviteeIds: string[], purpose: BillPurpose | 'EMAIL' = 'CARDS') {
+  async quote(organizerId: string | null, eventId: string, inviteeIds: string[], purpose: BillPurpose = 'CARDS') {
     const event: any = await Event.findOne({ _id: eventId, ...(organizerId ? { organizerId } : {}) }).lean();
     if (!event) throw new Error('EVENT_NOT_FOUND');
     const gst = await platformSettingsService.gstPercent();
     const owner: any = await User.findById(event.organizerId).select('fullName profile.organizationName').lean();
-    const whatsappUnavailable = purpose === 'WHATSAPP' && !whatsappService.isConfigured();
-    const b = purpose === 'EMAIL' || whatsappUnavailable ? { ...(await billableFor(event, [], 'CARDS')), toSend: 0, billable: 0 } : await billableFor(event, inviteeIds, purpose);
+    const organizerName = owner?.profile?.organizationName || owner?.fullName || 'The organizer';
+    if ((await pricingModelOf(event)) === 'CHANNEL') {
+      const st = await channelState(event);
+      const plan = await channelPlan(event, inviteeIds.map((id) => ({ id, purpose })), st);
+      const price = moneyFor(plan.invitees, plan.billable, headline(st.rates, purpose), gst);
+      let admin: Record<string, unknown> = {};
+      if (!organizerId && purpose !== 'CARDS') {
+        const owed = await channelOwed(event, st, [...requestedAsks(event), ...inviteeIds.map((id) => ({ id, purpose }))]);
+        admin = { owed: moneyFor(owed.guests, owed.subtotalPaise, headline(st.rates, purpose), gst), payBy: event.schedule?.end, payLater: !!event.payLater?.setAt };
+      }
+      return {
+        ...price, rate: st.priced ? price.rate : null, pricingModel: 'CHANNEL' as const, purpose, rates: st.priced ? st.rates : null,
+        selected: plan.selected, alreadyPaid: plan.selected - plan.invitees, payable: plan.billable > 0,
+        lines: plan.lines, creditApplied: plan.creditApplied / 100,
+        free: false, whatsappUnavailable: (purpose === 'WHATSAPP' || purpose === 'BOTH') && !whatsappService.isConfigured(), organizerName, ...admin
+      };
+    }
+    // under these rules "both" costs what WhatsApp costs
+    const charged = purpose === 'BOTH' ? 'WHATSAPP' : purpose;
+    const whatsappUnavailable = charged === 'WHATSAPP' && !whatsappService.isConfigured();
+    const b = charged === 'EMAIL' || whatsappUnavailable ? { ...(await billableFor(event, [], 'CARDS')), toSend: 0, billable: 0 } : await billableFor(event, inviteeIds, charged);
     const price = priceFor(b.billable, b.rate ?? 0, gst);
     // an administrator also sees everything owed so far with these guests, which is what an offline payment settles
     let admin: Record<string, unknown> = {};
-    if (!organizerId && purpose === 'WHATSAPP') {
+    if (!organizerId && charged === 'WHATSAPP') {
       const owed = await owedWith(event, inviteeIds);
       admin = { owed: priceFor(owed.invitees, owed.rate ?? 0, gst), payBy: event.schedule?.end, payLater: !!event.payLater?.setAt };
     }
     return {
       ...price, rate: b.rate, selected: b.toSend, alreadyPaid: Math.min(b.toSend, b.credit), payable: b.rate !== null && b.billable > 0,
-      free: purpose === 'EMAIL', whatsappUnavailable, organizerName: owner?.profile?.organizationName || owner?.fullName || 'The organizer', ...admin
+      free: purpose === 'EMAIL', whatsappUnavailable, organizerName, pricingModel: 'SINGLE' as const, purpose, ...admin
     };
   },
 
   /** What is owed on the event now (nothing further), with the amounts */
   async amountDue(event: any) {
-    const bill = await eventBill(event, await platformSettingsService.gstPercent());
+    const gst = await platformSettingsService.gstPercent();
+    const bill = (await pricingModelOf(event)) === 'CHANNEL' ? await channelEventBill(event, gst) : await eventBill(event, gst);
     return { invitees: bill.dueInvitees, total: bill.due, currency: bill.currency };
   },
 
@@ -216,8 +405,26 @@ export const billingService = {
    * Pay Later: an administrator lets these guests be invited on WhatsApp now; the organizer pays by the event's end. Recorded before the
    * messages go, so nothing sent this way is ever left without its deadline.
    */
-  async deferPayment(event: any, inviteeIds: string[], adminId: string): Promise<void> {
-    if (!whatsappService.isConfigured()) return;
+  async deferPayment(event: any, inviteeIds: string[], adminId: string, asks: Ask[] = inviteeIds.map((id) => ({ id, purpose: 'WHATSAPP' }))): Promise<void> {
+    if ((await pricingModelOf(event)) === 'CHANNEL') {
+      const plan = await channelPlan(event, asks, await channelState(event));
+      if (plan.billable <= 0) return;
+      const first = !event.payLater?.setAt;
+      await Event.updateOne(
+        { _id: event._id },
+        { $addToSet: { 'payLater.inviteeIds': { $each: asks.map((a) => new mongoose.Types.ObjectId(a.id)) } }, $inc: { 'payLater.amount': plan.billable / 100 }, ...(first ? { $set: { 'payLater.setBy': adminId, 'payLater.setAt': new Date() } } : {}) },
+        { timestamps: false }
+      );
+      const price = moneyFor(plan.invitees, plan.billable, 0, await platformSettingsService.gstPercent());
+      await alertService.notifyUser(event.organizerId, {
+        type: 'PAYMENT', title: 'Pay later for invitations',
+        message: `${plan.invitees} invitation${plan.invitees === 1 ? ' is' : 's are'} being sent for "${event.title}" (${price.currency} ${price.total.toFixed(2)}, including GST). Please pay from your Billing page before ${deadlineLabel(event.schedule?.end)}.`,
+        entityType: 'Event', entityId: event._id
+      });
+      return;
+    }
+    inviteeIds = asks.filter((a) => a.purpose === 'WHATSAPP' || a.purpose === 'BOTH').map((a) => a.id);
+    if (!inviteeIds.length || !whatsappService.isConfigured()) return;
     const st = await eventState(event);
     if (!st.rate) return;
     const fresh = inviteeIds.filter((id) => !st.billed.has(String(id)));
@@ -250,7 +457,7 @@ export const billingService = {
    * Payment Settled: the organizer paid the administrator outside the platform. Records a paid bill for everything owed so far, including
    * the guests about to be invited; guests added later are new dues. It appears on the organizer's Billing as an offline payment.
    */
-  async settleOffline(adminId: string, eventId: string, inviteeIds: string[], note?: string) {
+  async settleOffline(adminId: string, eventId: string, inviteeIds: string[], note?: string, channel: BillPurpose = 'WHATSAPP') {
     const lockedAt = new Date();
     const event: any = await Event.findOneAndUpdate(
       { _id: eventId, $or: [{ settlingAt: null }, { settlingAt: { $lt: new Date(lockedAt.getTime() - 30_000) } }] },
@@ -263,10 +470,21 @@ export const billingService = {
     }
     try {
       const gst = await platformSettingsService.gstPercent();
-      const owed = await owedWith(event, inviteeIds);
-      if (owed.rate === null) throw new Error('RATE_NOT_SET');
-      if (owed.invitees <= 0) throw new Error('NOTHING_DUE');
-      const price = priceFor(owed.invitees, owed.rate, gst);
+      let owed: { rate: number | null; invitees: number };
+      let price: ReturnType<typeof priceFor>;
+      if ((await pricingModelOf(event)) === 'CHANNEL') {
+        const st = await channelState(event);
+        const all = await channelOwed(event, st, [...requestedAsks(event), ...inviteeIds.map((id) => ({ id, purpose: channel }))]);
+        if (!st.priced) throw new Error('RATE_NOT_SET');
+        if (all.subtotalPaise <= 0) throw new Error('NOTHING_DUE');
+        owed = { rate: headline(st.rates, channel), invitees: all.guests };
+        price = moneyFor(all.guests, all.subtotalPaise, owed.rate!, gst);
+      } else {
+        owed = await owedWith(event, inviteeIds);
+        if (owed.rate === null) throw new Error('RATE_NOT_SET');
+        if (owed.invitees <= 0) throw new Error('NOTHING_DUE');
+        price = priceFor(owed.invitees, owed.rate, gst);
+      }
       const reference = `offline_${new mongoose.Types.ObjectId()}`;
       const order = await orderRepository.create({
         kind: 'EVENT_BILL', userId: event.organizerId, eventId: event._id, quantity: 1, invitees: owed.invitees,
@@ -304,16 +522,28 @@ export const billingService = {
   },
 
   /** An administrator asks the organizer to pay for guests the administrator wants to invite on WhatsApp */
-  async requestPayment(adminId: string, eventId: string, inviteeIds: string[]) {
+  async requestPayment(adminId: string, eventId: string, inviteeIds: string[], channel: BillPurpose = 'WHATSAPP') {
     const event: any = await Event.findById(eventId).lean();
     if (!event) throw new Error('EVENT_NOT_FOUND');
+    const perChannel = (await pricingModelOf(event)) === 'CHANNEL';
     const ids = [...new Set([...(event.paymentRequest?.inviteeIds || []).map(String), ...inviteeIds])];
-    await Event.updateOne({ _id: event._id }, { $set: { paymentRequest: { inviteeIds: ids, requestedBy: adminId, requestedAt: new Date() } } }, { timestamps: false });
-    const quote = await this.quote(null, eventId, ids, 'WHATSAPP');
+    // a guest asked for on one channel and then on the other is asked for on both
+    const merged = new Map<string, BillPurpose>(requestedAsks(event).map((a) => [a.id, a.purpose]));
+    for (const id of inviteeIds) merged.set(id, merged.has(id) && merged.get(id) !== channel ? 'BOTH' : channel);
+    const items = [...merged].map(([inviteeId, c]) => ({ inviteeId, channel: c }));
+    await Event.updateOne({ _id: event._id }, { $set: { paymentRequest: { inviteeIds: ids, items, requestedBy: adminId, requestedAt: new Date() } } }, { timestamps: false });
+    let quote: any;
+    if (perChannel) {
+      const fresh: any = await Event.findById(eventId).lean();
+      const st = await channelState(fresh);
+      const plan = await channelPlan(fresh, requestedAsks(fresh), st);
+      const gst = await platformSettingsService.gstPercent();
+      quote = { ...moneyFor(plan.invitees, plan.billable, headline(st.rates, channel), gst), payable: plan.billable > 0, lines: plan.lines };
+    } else quote = await this.quote(null, eventId, ids, 'WHATSAPP');
     if (!quote.payable) return { requested: false, ...quote };
     await alertService.notifyUser(event.organizerId, {
-      type: 'PAYMENT', title: 'Payment needed for WhatsApp invitations',
-      message: `Please pay for ${quote.invitees} WhatsApp invitation${quote.invitees === 1 ? '' : 's'} for "${event.title}" (${quote.currency} ${quote.total.toFixed(2)}, including GST) from your Billing page. They are sent once it is paid.`,
+      type: 'PAYMENT', title: perChannel ? 'Payment needed for invitations' : 'Payment needed for WhatsApp invitations',
+      message: `Please pay for ${quote.invitees} ${perChannel ? '' : 'WhatsApp '}invitation${quote.invitees === 1 ? '' : 's'} for "${event.title}" (${quote.currency} ${quote.total.toFixed(2)}, including GST) from your Billing page. They are sent once it is paid.`,
       entityType: 'Event', entityId: event._id
     });
     return { requested: true, ...quote };
@@ -323,27 +553,45 @@ export const billingService = {
    * Creates the Razorpay order. With `inviteeIds` it is the bill for those guests; without, it is whatever is due on the event (guests
    * already invited on WhatsApp or given cards, and guests an administrator asked to have paid for).
    */
-  async createBillOrder(organizerId: string, eventId: string, inviteeIds?: string[], purpose: BillPurpose | 'EMAIL' = 'CARDS') {
+  async createBillOrder(organizerId: string, eventId: string, inviteeIds?: string[], purpose: BillPurpose = 'CARDS') {
     const event: any = await Event.findOne({ _id: eventId, organizerId }).lean();
     if (!event) throw new Error('EVENT_NOT_FOUND');
     const gst = await platformSettingsService.gstPercent();
 
     let count: number;
-    let rate: number | null;
+    let price: ReturnType<typeof priceFor>;
     const forDue = !(inviteeIds && inviteeIds.length);
-    if (inviteeIds && inviteeIds.length) {
-      if (purpose === 'EMAIL') throw new Error('NOTHING_DUE');
-      const b = await billableFor(event, inviteeIds, purpose);
-      count = b.billable;
-      rate = b.rate;
+    if ((await pricingModelOf(event)) === 'CHANNEL') {
+      const st = await channelState(event);
+      if (!st.priced) throw new Error('RATE_NOT_SET');
+      let subtotalPaise: number;
+      if (inviteeIds && inviteeIds.length) {
+        const plan = await channelPlan(event, inviteeIds.map((id) => ({ id, purpose })), st);
+        count = plan.invitees;
+        subtotalPaise = plan.billable;
+      } else {
+        const owed = await channelOwed(event, st, requestedAsks(event));
+        count = owed.guests;
+        subtotalPaise = owed.subtotalPaise;
+      }
+      if (subtotalPaise <= 0) throw new Error('NOTHING_DUE');
+      price = moneyFor(count, subtotalPaise, headline(st.rates, purpose), gst);
     } else {
-      const st = await eventState(event);
-      rate = st.rate;
-      count = st.rate ? Math.max(0, st.sent - st.covered) + (await requestedFor(event, st)) : 0;
+      let rate: number | null;
+      if (inviteeIds && inviteeIds.length) {
+        if (purpose === 'EMAIL') throw new Error('NOTHING_DUE');
+        const b = await billableFor(event, inviteeIds, purpose === 'BOTH' ? 'WHATSAPP' : purpose);
+        count = b.billable;
+        rate = b.rate;
+      } else {
+        const st = await eventState(event);
+        rate = st.rate;
+        count = st.rate ? Math.max(0, st.sent - st.covered) + (await requestedFor(event, st)) : 0;
+      }
+      if (rate === null) throw new Error('RATE_NOT_SET');
+      if (count <= 0) throw new Error('NOTHING_DUE');
+      price = priceFor(count, rate, gst);
     }
-    if (rate === null) throw new Error('RATE_NOT_SET');
-    if (count <= 0) throw new Error('NOTHING_DUE');
-    const price = priceFor(count, rate, gst);
     if (price.total <= 0) throw new Error('NOTHING_DUE');
 
     const { keyId } = getRazorpayCredentials();

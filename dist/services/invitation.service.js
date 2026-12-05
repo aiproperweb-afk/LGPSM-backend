@@ -92,16 +92,19 @@ function assertEventCanIssue(event) {
         throw new Error('EVENT_ENDED');
 }
 /**
- * The money side of a WhatsApp send: it must be paid for already, unless an administrator chose Pay Later, which records the debt and its
- * deadline instead.
+ * The money side of a send, on every channel: it must be paid for already, unless an administrator chose Pay Later, which records the debt
+ * and its deadline instead. (Which channels cost money depends on the event: services/billing.service.ts.)
  */
-async function chargeFor(event, inviteeIds, userId, role, payLater) {
+async function chargeFor(event, asks, userId, role, payLater) {
     const { billingService } = await Promise.resolve().then(() => __importStar(require('./billing.service')));
+    const ids = asks.map((a) => a.id);
     if (payLater && role === User_1.Role.ADMIN)
-        return billingService.deferPayment(event, inviteeIds, userId);
-    await billingService.assertPaidFor(event, inviteeIds, 'WHATSAPP');
-    await billingService.endDeferral(event, inviteeIds);
+        return billingService.deferPayment(event, ids, userId, asks);
+    await billingService.assertAsksPaid(event, asks);
+    await billingService.endDeferral(event, ids);
 }
+/** The channels a delivery will really use, as one billing purpose (null: it reaches nobody) */
+const purposeOfUse = (use) => use.email && use.whatsapp ? 'BOTH' : use.email ? 'EMAIL' : use.whatsapp ? 'WHATSAPP' : null;
 /** Read fresh on every use: a cancellation can land while a long send is running. */
 const eventIsCancelled = async (eventId) => !!(await Event_1.Event.exists({ _id: eventId, status: Event_1.EventStatus.CANCELLED }));
 /**
@@ -261,10 +264,13 @@ exports.invitationService = {
         // message. Re-delivery is the explicit Resend action.
         const alreadySent = new Set((await Invitation_1.Invitation.find({ eventId, inviteeId: { $in: invitees.map((i) => i._id) }, status: Invitation_1.InvitationDeliveryStatus.SENT }).select('inviteeId').lean())
             .map((i) => String(i.inviteeId)));
-        // No WhatsApp message goes out unpaid, whoever sends it: the organizer pays the bill first (an administrator asks them to). Email is free.
-        const onWhatsApp = invitees.filter((i) => !alreadySent.has(String(i._id)) && channelsForInvitee(channel, i).whatsapp).map((i) => String(i._id));
-        if (onWhatsApp.length)
-            await chargeFor(event, onWhatsApp, organizerId, userRole, options.payLater);
+        // Nothing goes out unpaid, whoever sends it: the organizer pays the bill first (an administrator asks them to)
+        const asks = invitees.filter((i) => !alreadySent.has(String(i._id))).flatMap((i) => {
+            const purpose = purposeOfUse(channelsForInvitee(channel, i));
+            return purpose ? [{ id: String(i._id), purpose }] : [];
+        });
+        if (asks.length)
+            await chargeFor(event, asks, organizerId, userRole, options.payLater);
         const deliverToInvitee = async (invitee) => {
             // A send that was already running when the event was cancelled stops here, before any token or provider call
             if (await eventIsCancelled(eventId)) {
@@ -529,11 +535,15 @@ exports.invitationService = {
         const sentCount = results.filter((r) => r.status === 'SENT').length;
         if (sentCount > 0) {
             await alert_service_1.alertService.notifyUser(event.organizerId, { type: 'INVITATION', title: 'Invitations sent', message: `${sentCount} invitation${sentCount === 1 ? ' was' : 's were'} sent for "${event.title}".`, entityType: 'Event', entityId: event._id });
-            const rate = Number(event.pricing?.ratePerInvitee);
+            const priced = (await Event_1.Event.findById(event._id).select('pricing').lean())?.pricing;
+            const rate = Number(priced?.ratePerInvitee);
             const organizer = await User_1.User.findById(event.organizerId).select('fullName profile.organizationName').lean();
             const who = organizer?.profile?.organizationName || organizer?.fullName || 'An organizer';
             const byWhatsApp = results.filter((r) => r.whatsappStatus === 'SENT').length;
-            const charge = Number.isFinite(rate) && rate > 0 && byWhatsApp > 0 ? ` ${byWhatsApp} went on WhatsApp: at ${PLATFORM_CURRENCY_SYMBOL}${rate} per invitee that is ${PLATFORM_CURRENCY_SYMBOL}${(rate * byWhatsApp).toLocaleString('en-IN')}.` : '';
+            const r = priced?.model === 'CHANNEL' ? priced.rates : null;
+            const charge = r
+                ? ` Prices per guest before GST: email ${PLATFORM_CURRENCY_SYMBOL}${r.email}, WhatsApp ${PLATFORM_CURRENCY_SYMBOL}${r.whatsapp}, both ${PLATFORM_CURRENCY_SYMBOL}${r.all}.`
+                : Number.isFinite(rate) && rate > 0 && byWhatsApp > 0 ? ` ${byWhatsApp} went on WhatsApp: at ${PLATFORM_CURRENCY_SYMBOL}${rate} per invitee that is ${PLATFORM_CURRENCY_SYMBOL}${(rate * byWhatsApp).toLocaleString('en-IN')}.` : '';
             await alert_service_1.alertService.notifyAdmins('invitationsSent', {
                 type: 'INVITATION',
                 title: 'Invitations sent',
@@ -580,12 +590,15 @@ exports.invitationService = {
         const invitations = await Invitation_1.Invitation.find({ _id: { $in: validObjectIds }, eventId }).populate({ path: 'inviteeId', select: '+qrTokenCipher +invitationTokenCipher' });
         if (invitations.length === 0)
             throw new Error('INVALID_INVITATIONS');
-        // the same rule as a first send: a WhatsApp message is paid for before it goes
-        const onWhatsApp = invitations
-            .filter((i) => i.inviteeId && !i.inviteeId.credentialRevokedAt && channelsForInvitee((channelOverride || i.channel), i.inviteeId).whatsapp)
-            .map((i) => String(i.inviteeId._id));
-        if (onWhatsApp.length)
-            await chargeFor(event, onWhatsApp, organizerId, userRole, options.payLater);
+        // the same rule as a first send: it is paid for before it goes (a channel the guest already received costs nothing more)
+        const asks = invitations.flatMap((i) => {
+            if (!i.inviteeId || i.inviteeId.credentialRevokedAt)
+                return [];
+            const purpose = purposeOfUse(channelsForInvitee((channelOverride || i.channel), i.inviteeId));
+            return purpose ? [{ id: String(i.inviteeId._id), purpose }] : [];
+        });
+        if (asks.length)
+            await chargeFor(event, asks, organizerId, userRole, options.payLater);
         const results = [];
         const outcomes = await (0, concurrency_1.mapLimit)(invitations, sendConcurrency(), async (invitation) => {
             const invitee = invitation.inviteeId;

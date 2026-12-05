@@ -80,15 +80,20 @@ export function assertEventCanIssue(event: any) {
 }
 
 /**
- * The money side of a WhatsApp send: it must be paid for already, unless an administrator chose Pay Later, which records the debt and its
- * deadline instead.
+ * The money side of a send, on every channel: it must be paid for already, unless an administrator chose Pay Later, which records the debt
+ * and its deadline instead. (Which channels cost money depends on the event: services/billing.service.ts.)
  */
-async function chargeFor(event: any, inviteeIds: string[], userId: string, role: string | undefined, payLater?: boolean) {
+async function chargeFor(event: any, asks: { id: string; purpose: 'EMAIL' | 'WHATSAPP' | 'BOTH' }[], userId: string, role: string | undefined, payLater?: boolean) {
   const { billingService } = await import('./billing.service');
-  if (payLater && role === Role.ADMIN) return billingService.deferPayment(event, inviteeIds, userId);
-  await billingService.assertPaidFor(event, inviteeIds, 'WHATSAPP');
-  await billingService.endDeferral(event, inviteeIds);
+  const ids = asks.map((a) => a.id);
+  if (payLater && role === Role.ADMIN) return billingService.deferPayment(event, ids, userId, asks);
+  await billingService.assertAsksPaid(event, asks);
+  await billingService.endDeferral(event, ids);
 }
+
+/** The channels a delivery will really use, as one billing purpose (null: it reaches nobody) */
+const purposeOfUse = (use: { email: boolean; whatsapp: boolean }): 'EMAIL' | 'WHATSAPP' | 'BOTH' | null =>
+  use.email && use.whatsapp ? 'BOTH' : use.email ? 'EMAIL' : use.whatsapp ? 'WHATSAPP' : null;
 
 /** Read fresh on every use: a cancellation can land while a long send is running. */
 const eventIsCancelled = async (eventId: unknown) => !!(await Event.exists({ _id: eventId as any, status: EventStatus.CANCELLED }));
@@ -260,9 +265,12 @@ export const invitationService = {
         .map((i: any) => String(i.inviteeId))
     );
 
-    // No WhatsApp message goes out unpaid, whoever sends it: the organizer pays the bill first (an administrator asks them to). Email is free.
-    const onWhatsApp = invitees.filter((i) => !alreadySent.has(String(i._id)) && channelsForInvitee(channel, i).whatsapp).map((i) => String(i._id));
-    if (onWhatsApp.length) await chargeFor(event, onWhatsApp, organizerId, userRole, options.payLater);
+    // Nothing goes out unpaid, whoever sends it: the organizer pays the bill first (an administrator asks them to)
+    const asks = invitees.filter((i) => !alreadySent.has(String(i._id))).flatMap((i) => {
+      const purpose = purposeOfUse(channelsForInvitee(channel, i));
+      return purpose ? [{ id: String(i._id), purpose }] : [];
+    });
+    if (asks.length) await chargeFor(event, asks, organizerId, userRole, options.payLater);
 
     const deliverToInvitee = async (invitee: any): Promise<any> => {
       // A send that was already running when the event was cancelled stops here, before any token or provider call
@@ -534,11 +542,15 @@ export const invitationService = {
     const sentCount = results.filter((r: any) => r.status === 'SENT').length;
     if (sentCount > 0) {
       await alertService.notifyUser(event.organizerId, { type: 'INVITATION', title: 'Invitations sent', message: `${sentCount} invitation${sentCount === 1 ? ' was' : 's were'} sent for "${event.title}".`, entityType: 'Event', entityId: event._id });
-      const rate = Number((event as any).pricing?.ratePerInvitee);
+      const priced: any = (await Event.findById(event._id).select('pricing').lean())?.pricing;
+      const rate = Number(priced?.ratePerInvitee);
       const organizer: any = await User.findById(event.organizerId).select('fullName profile.organizationName').lean();
       const who = organizer?.profile?.organizationName || organizer?.fullName || 'An organizer';
       const byWhatsApp = results.filter((r: any) => r.whatsappStatus === 'SENT').length;
-      const charge = Number.isFinite(rate) && rate > 0 && byWhatsApp > 0 ? ` ${byWhatsApp} went on WhatsApp: at ${PLATFORM_CURRENCY_SYMBOL}${rate} per invitee that is ${PLATFORM_CURRENCY_SYMBOL}${(rate * byWhatsApp).toLocaleString('en-IN')}.` : '';
+      const r = priced?.model === 'CHANNEL' ? priced.rates : null;
+      const charge = r
+        ? ` Prices per guest before GST: email ${PLATFORM_CURRENCY_SYMBOL}${r.email}, WhatsApp ${PLATFORM_CURRENCY_SYMBOL}${r.whatsapp}, both ${PLATFORM_CURRENCY_SYMBOL}${r.all}.`
+        : Number.isFinite(rate) && rate > 0 && byWhatsApp > 0 ? ` ${byWhatsApp} went on WhatsApp: at ${PLATFORM_CURRENCY_SYMBOL}${rate} per invitee that is ${PLATFORM_CURRENCY_SYMBOL}${(rate * byWhatsApp).toLocaleString('en-IN')}.` : '';
       await alertService.notifyAdmins('invitationsSent', {
         type: 'INVITATION',
         title: 'Invitations sent',
@@ -586,11 +598,13 @@ export const invitationService = {
     const invitations = await Invitation.find({ _id: { $in: validObjectIds }, eventId }).populate({ path: 'inviteeId', select: '+qrTokenCipher +invitationTokenCipher' });
     if (invitations.length === 0) throw new Error('INVALID_INVITATIONS');
 
-    // the same rule as a first send: a WhatsApp message is paid for before it goes
-    const onWhatsApp = invitations
-      .filter((i: any) => i.inviteeId && !i.inviteeId.credentialRevokedAt && channelsForInvitee((channelOverride || i.channel) as DeliveryChannel, i.inviteeId).whatsapp)
-      .map((i: any) => String(i.inviteeId._id));
-    if (onWhatsApp.length) await chargeFor(event, onWhatsApp, organizerId, userRole, options.payLater);
+    // the same rule as a first send: it is paid for before it goes (a channel the guest already received costs nothing more)
+    const asks = invitations.flatMap((i: any) => {
+      if (!i.inviteeId || i.inviteeId.credentialRevokedAt) return [];
+      const purpose = purposeOfUse(channelsForInvitee((channelOverride || i.channel) as DeliveryChannel, i.inviteeId));
+      return purpose ? [{ id: String(i.inviteeId._id), purpose }] : [];
+    });
+    if (asks.length) await chargeFor(event, asks, organizerId, userRole, options.payLater);
 
     const results = [];
 

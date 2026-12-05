@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { platformSettingsService } from '../services/platformSettings.service';
 import { alertService } from '../services/alert.service';
+import { RATE_KEYS } from '../services/channelPricing';
 
 export const platformSettingsController = {
   async getEventFeatures(_req: Request, res: Response, next: NextFunction) {
@@ -78,13 +79,17 @@ export const platformSettingsController = {
 
   async updatePricing(req: Request, res: Response, next: NextFunction) {
     try {
-      const before = (await platformSettingsService.getPricing()).ratePerInvitee;
-      const data = await platformSettingsService.updateRate((req as any).user.userId, req.body.ratePerInvitee);
-      if (before !== data.ratePerInvitee) {
+      const actorId = (req as any).user.userId;
+      const before = (await platformSettingsService.getPricing()).channelRates;
+      const data = req.body.channelRates
+        ? await platformSettingsService.updateChannelRates(actorId, req.body.channelRates)
+        : await platformSettingsService.updateRate(actorId, req.body.ratePerInvitee);
+      const now = data.channelRates;
+      if (RATE_KEYS.some((k) => before[k] !== now[k])) {
         await alertService.notifyAdmins('changeInPrice', {
           type: 'BILLING',
-          title: 'Price per invitee changed',
-          message: `The rate changed from ${before === null ? 'not set' : `${data.currency} ${before}`} to ${data.currency} ${data.ratePerInvitee}. It applies to new events and to events with nothing sent yet.`
+          title: 'Prices per guest changed',
+          message: `Per guest, before GST (${data.currency}): Email ${now.email}, WhatsApp ${now.whatsapp}, Email + WhatsApp ${now.all}, printed card ${now.card}. They apply to new events and to events with nothing sent yet.`
         });
       }
       res.status(200).json({ success: true, data });

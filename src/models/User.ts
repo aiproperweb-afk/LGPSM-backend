@@ -45,6 +45,8 @@ export interface IUser extends Document {
   googleId?: string;
   /** ORGANIZER: a per-invitee rate set by an administrator for this organizer; null/absent = the platform rate applies */
   customRatePerInvitee?: number | null;
+  /** this organizer's own price per channel, set by an administrator */
+  customRates?: { email: number; whatsapp: number; all: number; card: number } | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -77,6 +79,7 @@ const UserSchema: Schema = new Schema(
     // the Google account an organizer signed in with (the "sub" of the verified ID token); never used to look people up by email alone
     googleId: { type: String, index: true, sparse: true },
     customRatePerInvitee: { type: Number, default: null, min: 0 },
+    customRates: { type: new Schema({ email: Number, whatsapp: Number, all: Number, card: Number }, { _id: false }), default: undefined },
   },
   {
     timestamps: true,

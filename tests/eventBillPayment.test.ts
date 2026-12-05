@@ -43,7 +43,7 @@ beforeEach(async () => {
   org = await User.create({ fullName: 'Org', email: 'o@x.com', role: Role.ORGANIZER, isActive: true });
   other = await User.create({ fullName: 'Other', email: 'p@x.com', role: Role.ORGANIZER, isActive: true });
   const cat = await Category.create({ name: 'Corporate', isActive: true });
-  ev = await Event.create({ organizerId: org._id, title: 'Summit', description: 'd', categoryId: cat._id, format: 'PHYSICAL', status: 'PUBLISHED', contactNumber: '9007000891', location: { address: 'Kolkata' }, schedule: { start: new Date(Date.now() + day), end: new Date(Date.now() + 2 * day) }, pricing: { ratePerInvitee: 3, currency: 'INR', lockedAt: new Date() } });
+  ev = await Event.create({ organizerId: org._id, title: 'Summit', description: 'd', categoryId: cat._id, format: 'PHYSICAL', status: 'PUBLISHED', contactNumber: '9007000891', location: { address: 'Kolkata' }, schedule: { start: new Date(Date.now() + day), end: new Date(Date.now() + 2 * day) }, pricing: { ratePerInvitee: 3, currency: 'INR', lockedAt: new Date(), model: 'SINGLE' } });
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -150,6 +150,8 @@ describe('the default price per invitee', () => {
 });
 
 describe('an event created before any rate was set', () => {
+  // (events with earlier activity keep the one-rate rules)
+  beforeEach(async () => { await Event.updateOne({ _id: ev._id }, { $set: { 'pricing.model': 'SINGLE' } }); });
   it('refuses to send unpaid invitations, whichever screen asks, and lets a paid or free send through', async () => {
     const guests: any[] = await Invitee.insertMany([0, 1].map((i) => ({ eventId: ev._id, name: `Unpaid ${i}`, email: `unpaid${i}@x.com`, mobile: `9811100000`.slice(0, 9) + i })));
     const ids = guests.map((g) => String(g._id));
@@ -159,13 +161,14 @@ describe('an event created before any rate was set', () => {
     expect(refused.body.code).toBe('PAYMENT_REQUIRED');
     expect(await Invitee.countDocuments({ eventId: ev._id, invitationStatus: 'SENT' })).toBe(0);
     // no rate anywhere: nothing to charge, so the send is not held back for payment
-    await Event.updateOne({ _id: ev._id }, { $set: { pricing: { ratePerInvitee: null, currency: 'INR', lockedAt: new Date() } } });
+    await Event.updateOne({ _id: ev._id }, { $set: { pricing: { ratePerInvitee: null, currency: 'INR', lockedAt: new Date(), model: 'SINGLE' } } });
     jest.spyOn(whatsappService, 'sendInvitationWhatsApp').mockResolvedValue({ messageId: 'wamid.ok', mediaId: 'media.ok' });
     expect((await send()).status).not.toBe(402);
   });
 
   it('is billed at the admin\'s current rate, which is then kept on the event', async () => {
     await Event.updateOne({ _id: ev._id }, { $unset: { pricing: '' } });
+    await Event.updateOne({ _id: ev._id }, { $set: { 'pricing.model': 'SINGLE' } });
     const g: any = await Invitee.create({ eventId: ev._id, name: 'Late', email: 'late@x.com', mobile: '9811122233' });
     let q = await request(app).post('/api/v1/billing/quote').set(auth(org)).send({ eventId: String(ev._id), inviteeIds: [String(g._id)] });
     expect(q.body.data).toMatchObject({ payable: false, total: 0 }); // no rate set by anyone: nothing to charge

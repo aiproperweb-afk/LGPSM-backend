@@ -13,6 +13,9 @@ const skip = () => process.env.NODE_ENV === 'test' && process.env.ENABLE_RATE_LI
  */
 export async function importGuard(req: Request, res: Response, next: NextFunction): Promise<void> {
   if (skip()) return next();
+  // A preview (dry run) writes nothing, and the screen asks for both previews (add and replace) at the same moment: neither may block the
+  // other. The multipart fields are read by now; the per-person upload limit still applies.
+  if (String(req.body?.dryRun ?? req.query?.dryRun ?? '') === 'true') return next();
   const userId = (req as any).user?.userId;
   if (!userId) return next();
   const lockKey = `imp:lock:${userId}:${String(req.params.eventId || '')}`;

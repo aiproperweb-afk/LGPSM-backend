@@ -42,7 +42,7 @@ router.get('/billing/events', organizerOnly, async (req, res) => {
 router.get('/billing/rate', organizerOnly, (0, userRateLimit_1.perUserLimit)('billing-rate', { windowMs: 60_000, max: 60 }), async (req, res) => {
     try {
         const [rate, gstPercent] = await Promise.all([platformSettings_service_1.platformSettingsService.rateForOrganizer(req.user.userId), platformSettings_service_1.platformSettingsService.gstPercent()]);
-        return res.json({ success: true, data: { ratePerInvitee: rate.effectiveRate, gstPercent, custom: rate.customRate !== null, currency: rate.currency } });
+        return res.json({ success: true, data: { ratePerInvitee: rate.channelRates.whatsapp, rates: rate.channelRates, gstPercent, custom: rate.customChannelRates, currency: rate.currency } });
     }
     catch (e) {
         return fail(res, e);
@@ -50,9 +50,9 @@ router.get('/billing/rate', organizerOnly, (0, userRateLimit_1.perUserLimit)('bi
 });
 // Starts a Razorpay payment for what is due on one event; the client then confirms it through POST /payments/verify
 const objectId = zod_1.z.string().regex(/^[0-9a-fA-F]{24}$/);
-// `channel` is how the invitations would go (email is free); `purpose: "CARDS"` is a printed card download
+// `channel` is how the invitations would go; `purpose: "CARDS"` is a printed card download
 const payBody = zod_1.z.object({ eventId: objectId, inviteeIds: zod_1.z.array(objectId).max(5000).optional(), channel: zod_1.z.enum(['EMAIL', 'WHATSAPP', 'BOTH']).optional(), purpose: zod_1.z.literal('CARDS').optional() });
-const purposeOf = (b) => (b.purpose === 'CARDS' || !b.channel ? 'CARDS' : b.channel === 'EMAIL' ? 'EMAIL' : 'WHATSAPP');
+const purposeOf = (b) => (b.purpose === 'CARDS' || !b.channel ? 'CARDS' : b.channel);
 // an organizer's own bill; an administrator may look at it too (to ask the organizer to pay), but never pays it
 router.post('/billing/quote', authenticate_1.authenticate, (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), (0, userRateLimit_1.perUserLimit)('billing-quote', { windowMs: 60_000, max: 60 }), async (req, res) => {
     const parsed = payBody.safeParse(req.body);
@@ -72,20 +72,20 @@ router.post('/billing/request', authenticate_1.authenticate, (0, authorizeRoles_
     if (!parsed.success || !parsed.data.inviteeIds?.length)
         return res.status(400).json({ success: false, message: 'A valid eventId and the guests are required.' });
     try {
-        return res.status(201).json({ success: true, data: await billing_service_1.billingService.requestPayment(req.user.userId, parsed.data.eventId, parsed.data.inviteeIds) });
+        return res.status(201).json({ success: true, data: await billing_service_1.billingService.requestPayment(req.user.userId, parsed.data.eventId, parsed.data.inviteeIds, parsed.data.channel) });
     }
     catch (e) {
         return fail(res, e);
     }
 });
 // An administrator records that the organizer paid outside the platform: everything owed so far, with the guests about to be invited
-const settleBody = zod_1.z.object({ eventId: objectId, inviteeIds: zod_1.z.array(objectId).max(5000).optional(), note: zod_1.z.string().trim().max(300).optional() });
+const settleBody = zod_1.z.object({ eventId: objectId, inviteeIds: zod_1.z.array(objectId).max(5000).optional(), note: zod_1.z.string().trim().max(300).optional(), channel: zod_1.z.enum(['EMAIL', 'WHATSAPP', 'BOTH']).optional() });
 router.post('/billing/settle', authenticate_1.authenticate, (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ADMIN), (0, userRateLimit_1.perUserLimit)('billing-settle', { windowMs: 60_000, max: 20 }), (0, userRateLimit_1.dedupeWindow)('billing-settle', 3_000), (0, auditAction_1.auditAction)({ action: 'PAYMENT_SETTLED_OFFLINE', entityType: 'Event', entityParam: undefined, critical: true, describe: 'Offline payment recorded for an event', meta: (req, body) => ({ eventId: req.body?.eventId, amount: body?.data?.total, invitees: body?.data?.invitees, invoice: body?.data?.invoiceNumber, note: req.body?.note }) }), async (req, res) => {
     const parsed = settleBody.safeParse(req.body);
     if (!parsed.success)
         return res.status(400).json({ success: false, message: 'A valid eventId is required, and the note may be up to 300 characters.' });
     try {
-        return res.status(201).json({ success: true, data: await billing_service_1.billingService.settleOffline(req.user.userId, parsed.data.eventId, parsed.data.inviteeIds || [], parsed.data.note) });
+        return res.status(201).json({ success: true, data: await billing_service_1.billingService.settleOffline(req.user.userId, parsed.data.eventId, parsed.data.inviteeIds || [], parsed.data.note, parsed.data.channel) });
     }
     catch (e) {
         return fail(res, e);

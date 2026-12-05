@@ -118,7 +118,9 @@ const EventSchema = new mongoose_1.Schema({
     paymentRequest: {
         inviteeIds: { type: [{ type: mongoose_1.Schema.Types.ObjectId, ref: 'Invitee' }], default: undefined },
         requestedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User' },
-        requestedAt: { type: Date }
+        requestedAt: { type: Date },
+        /** the channel asked for each guest (per-channel pricing) */
+        items: { type: [new mongoose_1.Schema({ inviteeId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Invitee' }, channel: String }, { _id: false })], default: undefined }
     },
     // an administrator let WhatsApp invitations go before payment: the organizer pays by the event's end (services/billing.service.ts)
     payLater: {
@@ -126,6 +128,8 @@ const EventSchema = new mongoose_1.Schema({
         inviteeIds: { type: [{ type: mongoose_1.Schema.Types.ObjectId, ref: 'Invitee' }], default: undefined },
         setBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User' },
         setAt: { type: Date },
+        /** per-channel pricing: the value (before GST) sent on credit */
+        amount: { type: Number },
         // each reminder is claimed once (services/paymentReminder.service.ts)
         reminded3At: { type: Date },
         reminded1At: { type: Date },
@@ -136,7 +140,9 @@ const EventSchema = new mongoose_1.Schema({
     pricing: {
         ratePerInvitee: { type: Number, default: null },
         currency: { type: String },
-        lockedAt: { type: Date }
+        lockedAt: { type: Date },
+        model: { type: String, enum: ['SINGLE', 'CHANNEL'] },
+        rates: { type: new mongoose_1.Schema({ email: Number, whatsapp: Number, all: Number, card: Number }, { _id: false }), default: undefined }
     },
     operationalDataCleared: { type: Boolean, default: false },
     closedAt: { type: Date },

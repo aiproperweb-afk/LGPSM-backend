@@ -37,6 +37,8 @@ export interface IPlatformSettings extends Document {
   pricing: {
     // null until the admin sets a rate
     ratePerInvitee: number | null;
+    /** price per guest for each way of inviting, before GST (services/channelPricing.ts) */
+    channelRates?: { email: number; whatsapp: number; all: number; card: number };
     /** GST (%) added on top of the per-invitee charge in the bill; changed by the admin */
     gstPercent: number;
     currency: string;
@@ -91,6 +93,7 @@ const PlatformSettingsSchema = new Schema<IPlatformSettings>(
     },
     pricing: {
       ratePerInvitee: { type: Number, default: null, min: 0 },
+      channelRates: { type: new Schema({ email: Number, whatsapp: Number, all: Number, card: Number }, { _id: false }), default: undefined },
       gstPercent: { type: Number, default: 18, min: 0, max: 100 },
       currency: { type: String, default: PLATFORM_CURRENCY },
       updatedAt: { type: Date },

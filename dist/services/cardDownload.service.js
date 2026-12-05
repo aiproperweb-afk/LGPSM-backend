@@ -245,8 +245,10 @@ exports.cardDownloadService = {
                 throw (0, exports.fail)(409, `${notSent} of the selected ${notSent === 1 ? 'guest has' : 'guests have'} not been sent an invitation yet. Send the invitations first, then download their cards.`, 'INVITATIONS_NOT_SENT');
         }
         // Cards are paid for before they are made, just like sending: the same per-guest charge, and a guest already paid for (sent or downloaded) is not charged again
+        const { billingService } = await Promise.resolve().then(() => __importStar(require('./billing.service')));
+        // settled before any card is made, so a card made by an administrator does not count as activity from before per-channel prices
+        await billingService.pricingModelOf(event);
         if (actor.role !== 'ADMIN') {
-            const { billingService } = await Promise.resolve().then(() => __importStar(require('./billing.service')));
             await billingService.assertPaidFor(event, found.map((g) => String(g._id)), 'CARDS').catch((e) => {
                 if (e?.message === 'PAYMENT_REQUIRED')
                     throw (0, exports.fail)(402, 'Please pay the bill for these cards first. Nothing was downloaded.', 'PAYMENT_REQUIRED');

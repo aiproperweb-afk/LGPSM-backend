@@ -563,13 +563,27 @@ exports.inviteeSetService = {
         // the sessions each guest can enter (every session when the guest has no restriction)
         const eventSessions = await Session_1.Session.find({ eventId: eid }).sort({ 'schedule.start': 1 });
         const sessionNamesOf = (g) => eventSessions.filter((sess) => (0, sessionAccess_1.inviteeAllowedInSession)(g, sess)).map((sess) => sess.name);
-        // which uploaded list each guest came from (guests added by hand have no list and are shown as "Manual")
-        const listName = guests.some((g) => g.inviteeSetId) ? await listNames(eid) : new Map();
+        // The "Invitee Dataset" column. One guest can be in several lists (one list per session they were uploaded to), so the answer depends
+        // on what is being looked at: one list names itself; a session names that session's lists; "all" names every list the guest is in.
+        // Guests added by hand, in no list, are shown as "Manual".
+        const lists = await InviteeSet_1.InviteeSet.find({ eventId: eid, removedAt: null }).select('_id sessionId memberIds').sort({ createdAt: 1, _id: 1 }).lean();
+        const listName = lists.length || guests.some((g) => g.inviteeSetId) ? await listNames(eid) : new Map();
+        const viewedList = lists.find((l) => String(l._id) === setId);
+        const datasetOf = (g) => {
+            if (viewedList)
+                return listName.get(String(viewedList._id)) || 'Removed list';
+            const holding = lists.filter((l) => (0, exports.listHolds)(l, g));
+            const ofSession = sessionView ? holding.filter((l) => String(l.sessionId || '') === sessionView) : [];
+            const named = (ofSession.length ? ofSession : holding).map((l) => listName.get(String(l._id))).filter(Boolean);
+            if (named.length)
+                return named.join(', ');
+            return g.inviteeSetId ? listName.get(String(g.inviteeSetId)) || 'Removed list' : 'Manual';
+        };
         return {
             total, page, limit: lim,
             members: guests.map((g) => {
                 const a = activity.get(String(g._id));
-                return { id: String(g._id), name: g.name, email: g.email || null, mobile: g.mobile || null, company: g.companyName || g.company || null, guestCount: (0, guestCount_1.guestLimit)(g), delivery: (0, exports.deliveryStateOf)(a), rsvpStatus: g.rsvpStatus, checkedIn: a.checkedIn, setId: (0, exports.setKeyOf)(g), setName: g.inviteeSetId ? listName.get(String(g.inviteeSetId)) || 'Removed list' : 'Manual', sessions: sessionNamesOf(g), sessionCount: eventSessions.length };
+                return { id: String(g._id), name: g.name, email: g.email || null, mobile: g.mobile || null, company: g.companyName || g.company || null, guestCount: (0, guestCount_1.guestLimit)(g), delivery: (0, exports.deliveryStateOf)(a), rsvpStatus: g.rsvpStatus, checkedIn: a.checkedIn, setId: (0, exports.setKeyOf)(g), setName: datasetOf(g), sessions: sessionNamesOf(g), sessionCount: eventSessions.length };
             })
         };
     },

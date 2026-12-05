@@ -32,7 +32,8 @@ describe('an organizer\'s own price', () => {
     await platformSettingsService.updateGst(String(admin._id), 12);
     const res = await get(org);
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ ratePerInvitee: 4, gstPercent: 12, custom: false, currency: 'INR' });
+    // (each channel has its own price; ratePerInvitee stays the WhatsApp one for earlier screens)
+    expect(res.body.data).toEqual({ ratePerInvitee: 4, rates: { email: 0, whatsapp: 4, all: 5, card: 0 }, gstPercent: 12, custom: false, currency: 'INR' });
   });
 
   it('is the organizer\'s own rate when the administrator set one, and only ever their own', async () => {

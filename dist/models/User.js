@@ -74,6 +74,7 @@ const UserSchema = new mongoose_1.Schema({
     // the Google account an organizer signed in with (the "sub" of the verified ID token); never used to look people up by email alone
     googleId: { type: String, index: true, sparse: true },
     customRatePerInvitee: { type: Number, default: null, min: 0 },
+    customRates: { type: new mongoose_1.Schema({ email: Number, whatsapp: Number, all: Number, card: Number }, { _id: false }), default: undefined },
 }, {
     timestamps: true,
     toJSON: {

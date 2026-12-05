@@ -8,6 +8,7 @@ import { userController } from '../controllers/user.controller';
 import { authenticate } from '../middlewares/authenticate';
 import { updateProfileSchema, createUserSchema, updateUserSchema, changePasswordSchema, changeEmailSchema, verificationCodeSchema } from '../validators/user.validator';
 import { perUserLimit } from '../middlewares/userRateLimit';
+import { channelRatesSchema } from '../validators/platformSettings.validator';
 import { Request, Response, NextFunction } from 'express';
 import { authorizeRoles } from '../middlewares/authorizeRoles';
 import { Role } from '../models/User';
@@ -112,13 +113,20 @@ router.get('/:id/rate', authorizeRoles(Role.ADMIN), async (req, res, next) => {
 router.put(
   '/:id/rate',
   authorizeRoles(Role.ADMIN),
-  validate(z.object({ ratePerInvitee: z.number().finite().min(0, 'Rate cannot be negative').max(20, 'The rate can be at most 20').nullable() }).strict()),
+  validate(z.union([
+    // this organizer's own price per channel (null: back to the platform's prices)
+    z.object({ channelRates: channelRatesSchema.nullable() }).strict(),
+    // the single special price an earlier admin screen sends: WhatsApp, both and cards
+    z.object({ ratePerInvitee: z.number().finite().min(0, 'Rate cannot be negative').max(20, 'The rate can be at most 20').nullable() }).strict()
+  ])),
   auditAction({ action: 'ORGANIZER_RATE_SET', entityType: 'User', entityParam: 'id' }),
   async (req, res, next) => {
     try {
       const target = await User.findOne({ _id: req.params.id, role: Role.ORGANIZER }).select('_id').lean();
       if (!target) return res.status(404).json({ success: false, message: 'Organizer not found' });
-      res.json({ success: true, data: await platformSettingsService.setOrganizerRate((req as any).user.userId, String(req.params.id), req.body.ratePerInvitee) });
+      res.json({ success: true, data: 'channelRates' in req.body
+        ? await platformSettingsService.setOrganizerChannelRates(String(req.params.id), req.body.channelRates)
+        : await platformSettingsService.setOrganizerRate((req as any).user.userId, String(req.params.id), req.body.ratePerInvitee) });
     } catch (e) { next(e); }
   }
 );

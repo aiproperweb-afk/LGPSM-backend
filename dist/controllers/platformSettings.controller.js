@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.platformSettingsController = void 0;
 const platformSettings_service_1 = require("../services/platformSettings.service");
 const alert_service_1 = require("../services/alert.service");
+const channelPricing_1 = require("../services/channelPricing");
 exports.platformSettingsController = {
     async getEventFeatures(_req, res, next) {
         try {
@@ -79,13 +80,17 @@ exports.platformSettingsController = {
     },
     async updatePricing(req, res, next) {
         try {
-            const before = (await platformSettings_service_1.platformSettingsService.getPricing()).ratePerInvitee;
-            const data = await platformSettings_service_1.platformSettingsService.updateRate(req.user.userId, req.body.ratePerInvitee);
-            if (before !== data.ratePerInvitee) {
+            const actorId = req.user.userId;
+            const before = (await platformSettings_service_1.platformSettingsService.getPricing()).channelRates;
+            const data = req.body.channelRates
+                ? await platformSettings_service_1.platformSettingsService.updateChannelRates(actorId, req.body.channelRates)
+                : await platformSettings_service_1.platformSettingsService.updateRate(actorId, req.body.ratePerInvitee);
+            const now = data.channelRates;
+            if (channelPricing_1.RATE_KEYS.some((k) => before[k] !== now[k])) {
                 await alert_service_1.alertService.notifyAdmins('changeInPrice', {
                     type: 'BILLING',
-                    title: 'Price per invitee changed',
-                    message: `The rate changed from ${before === null ? 'not set' : `${data.currency} ${before}`} to ${data.currency} ${data.ratePerInvitee}. It applies to new events and to events with nothing sent yet.`
+                    title: 'Prices per guest changed',
+                    message: `Per guest, before GST (${data.currency}): Email ${now.email}, WhatsApp ${now.whatsapp}, Email + WhatsApp ${now.all}, printed card ${now.card}. They apply to new events and to events with nothing sent yet.`
                 });
             }
             res.status(200).json({ success: true, data });

@@ -5,6 +5,7 @@ const authenticate_1 = require("../middlewares/authenticate");
 const authorizeRoles_1 = require("../middlewares/authorizeRoles");
 const User_1 = require("../models/User");
 const platformSettings_controller_1 = require("../controllers/platformSettings.controller");
+const platformSettings_service_1 = require("../services/platformSettings.service");
 const platformSettings_validator_1 = require("../validators/platformSettings.validator");
 const validate = (schema) => (req, res, next) => {
     const result = schema.safeParse(req.body);
@@ -15,6 +16,16 @@ const validate = (schema) => (req, res, next) => {
     next();
 };
 const router = (0, express_1.Router)();
+// the platform's prices and GST, for the public pricing section: nothing about any account
+router.get('/public-pricing', async (_req, res, next) => {
+    try {
+        const p = await platformSettings_service_1.platformSettingsService.getPricing();
+        res.status(200).json({ success: true, data: { channelRates: p.channelRates, gstPercent: p.gstPercent, currency: p.currency } });
+    }
+    catch (error) {
+        next(error);
+    }
+});
 router.use(authenticate_1.authenticate);
 // Organizers read event features so the event form only offers what the admin allows
 router.get('/event-features', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ADMIN, User_1.Role.ORGANIZER), platformSettings_controller_1.platformSettingsController.getEventFeatures);

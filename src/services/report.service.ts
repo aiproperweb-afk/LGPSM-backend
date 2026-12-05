@@ -195,12 +195,24 @@ export const reportService = {
       .sort({ 'schedule.start': -1 })
       .lean();
 
-    // what is charged for: guests invited on WhatsApp or given a printed card (email is free)
+    // events under the earlier rules: guests invited on WhatsApp or given a printed card
     const billed = await billedGuestsByEvent(events.map((e) => e._id));
     const settings = await PlatformSettings.findOne({ key: 'global' }).lean();
     const currency = PLATFORM_CURRENCY; // one platform currency; the stored setting is not consulted for it
 
+    const { channelEarnings, pricingModelOf } = await import('./billing.service');
     const rows = await Promise.all(events.map(async (e: any) => {
+      const org0 = e.organizerId || {};
+      if ((await pricingModelOf({ ...e, organizerId: org0._id })) === 'CHANNEL') {
+        const used = await channelEarnings({ ...e, organizerId: org0._id });
+        return {
+          eventId: String(e._id), eventName: e.title, organizerId: org0._id ? String(org0._id) : null,
+          organizerName: org0.profile?.organizationName || org0.fullName || '', organizerEmail: org0.email || '', organizerPhone: org0.phone || '',
+          eventStart: e.schedule?.start, createdAt: e.createdAt, invitesSent: used.invites, ratePerInvitee: used.rate, rates: used.rates,
+          rateSource: typeof org0.customRatePerInvitee === 'number' ? 'organizer' : used.rate === null ? 'unset' : 'locked',
+          amount: used.amount
+        };
+      }
       const locked = e.pricing && e.pricing.lockedAt;
       // as billed: the organizer's own rate when an administrator set one, otherwise the event's
       const own = e.organizerId?.customRatePerInvitee;

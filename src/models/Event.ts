@@ -66,7 +66,8 @@ export interface IEvent extends Document {
   };
   status: EventStatus;
   // Per-invitee rate locked when the event was created (null when no rate was configured then)
-  pricing?: { ratePerInvitee: number | null; currency: string; lockedAt: Date };
+  /** `model`: 'CHANNEL' = priced per channel (`rates`); 'SINGLE' = the earlier one-rate rules, kept by events that already had sends or payments */
+  pricing?: { ratePerInvitee: number | null; currency: string; lockedAt: Date; model?: 'SINGLE' | 'CHANNEL'; rates?: { email: number; whatsapp: number; all: number; card: number } };
   /** Set the first time the event's print-ready cards are made; from then on the event cannot be edited, just as after an invitation is sent */
   cardsDownloadedAt?: Date;
   operationalDataCleared?: boolean;
@@ -158,7 +159,9 @@ const EventSchema: Schema = new Schema(
     paymentRequest: {
       inviteeIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Invitee' }], default: undefined },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
-      requestedAt: { type: Date }
+      requestedAt: { type: Date },
+      /** the channel asked for each guest (per-channel pricing) */
+      items: { type: [new Schema({ inviteeId: { type: Schema.Types.ObjectId, ref: 'Invitee' }, channel: String }, { _id: false })], default: undefined }
     },
     // an administrator let WhatsApp invitations go before payment: the organizer pays by the event's end (services/billing.service.ts)
     payLater: {
@@ -166,6 +169,8 @@ const EventSchema: Schema = new Schema(
       inviteeIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Invitee' }], default: undefined },
       setBy: { type: Schema.Types.ObjectId, ref: 'User' },
       setAt: { type: Date },
+      /** per-channel pricing: the value (before GST) sent on credit */
+      amount: { type: Number },
       // each reminder is claimed once (services/paymentReminder.service.ts)
       reminded3At: { type: Date },
       reminded1At: { type: Date },
@@ -176,7 +181,9 @@ const EventSchema: Schema = new Schema(
     pricing: {
       ratePerInvitee: { type: Number, default: null },
       currency: { type: String },
-      lockedAt: { type: Date }
+      lockedAt: { type: Date },
+      model: { type: String, enum: ['SINGLE', 'CHANNEL'] },
+      rates: { type: new Schema({ email: Number, whatsapp: Number, all: Number, card: Number }, { _id: false }), default: undefined }
     },
     operationalDataCleared: { type: Boolean, default: false },
     closedAt: { type: Date },

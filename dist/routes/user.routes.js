@@ -10,6 +10,7 @@ const user_controller_1 = require("../controllers/user.controller");
 const authenticate_1 = require("../middlewares/authenticate");
 const user_validator_1 = require("../validators/user.validator");
 const userRateLimit_1 = require("../middlewares/userRateLimit");
+const platformSettings_validator_1 = require("../validators/platformSettings.validator");
 const authorizeRoles_1 = require("../middlewares/authorizeRoles");
 const User_2 = require("../models/User");
 const imageUpload_1 = require("../middlewares/imageUpload");
@@ -75,12 +76,19 @@ router.get('/:id/rate', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN),
         next(e);
     }
 });
-router.put('/:id/rate', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN), validate(zod_1.z.object({ ratePerInvitee: zod_1.z.number().finite().min(0, 'Rate cannot be negative').max(20, 'The rate can be at most 20').nullable() }).strict()), (0, auditAction_1.auditAction)({ action: 'ORGANIZER_RATE_SET', entityType: 'User', entityParam: 'id' }), async (req, res, next) => {
+router.put('/:id/rate', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN), validate(zod_1.z.union([
+    // this organizer's own price per channel (null: back to the platform's prices)
+    zod_1.z.object({ channelRates: platformSettings_validator_1.channelRatesSchema.nullable() }).strict(),
+    // the single special price an earlier admin screen sends: WhatsApp, both and cards
+    zod_1.z.object({ ratePerInvitee: zod_1.z.number().finite().min(0, 'Rate cannot be negative').max(20, 'The rate can be at most 20').nullable() }).strict()
+])), (0, auditAction_1.auditAction)({ action: 'ORGANIZER_RATE_SET', entityType: 'User', entityParam: 'id' }), async (req, res, next) => {
     try {
         const target = await User_1.User.findOne({ _id: req.params.id, role: User_2.Role.ORGANIZER }).select('_id').lean();
         if (!target)
             return res.status(404).json({ success: false, message: 'Organizer not found' });
-        res.json({ success: true, data: await platformSettings_service_1.platformSettingsService.setOrganizerRate(req.user.userId, String(req.params.id), req.body.ratePerInvitee) });
+        res.json({ success: true, data: 'channelRates' in req.body
+                ? await platformSettings_service_1.platformSettingsService.setOrganizerChannelRates(String(req.params.id), req.body.channelRates)
+                : await platformSettings_service_1.platformSettingsService.setOrganizerRate(req.user.userId, String(req.params.id), req.body.ratePerInvitee) });
     }
     catch (e) {
         next(e);

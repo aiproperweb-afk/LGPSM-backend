@@ -456,6 +456,10 @@ export const authService = {
 
     if (!candidates.length) await verifyPassword(data.password, UNKNOWN_ACCOUNT_HASH);
     if (!user) {
+      // only someone who knows the password hears this: the same email and password open two staff accounts
+      if (authenticated.length > 1 && authenticated.every((c) => c.role === Role.SYSTEM_USER)) {
+        throw { statusCode: 401, message: 'You were added as a system user by more than one organizer with the same password, so we cannot tell which account to open. Ask one of them to set a different password for you.' };
+      }
       throw { statusCode: 401, message: 'Invalid credentials or inactive account' };
     }
 

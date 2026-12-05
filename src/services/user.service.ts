@@ -324,6 +324,18 @@ export const userService = {
     return user;
   },
 
+  /**
+   * Said to whoever has just added a system user whose email another organizer's system user already has. The add is allowed (one person
+   * may work for several organizers), but they must have a different password for each, or signing in cannot tell the accounts apart.
+   * The other organizer is not named.
+   */
+  async sharedStaffNotice(user: { _id: unknown; email: string }): Promise<string | null> {
+    const other = await User.exists({ _id: { $ne: user._id }, email: String(user.email).toLowerCase().trim(), role: Role.SYSTEM_USER, isActive: { $ne: false } });
+    return other
+      ? 'This email address is already a system user added by another organizer. Make sure the password for this account is different from their other one, otherwise they will not be able to sign in.'
+      : null;
+  },
+
   async getUsers(
     actor: Actor,
     role?: string,

@@ -79,6 +79,7 @@ const PlatformSettingsSchema = new mongoose_1.Schema({
     },
     pricing: {
         ratePerInvitee: { type: Number, default: null, min: 0 },
+        channelRates: { type: new mongoose_1.Schema({ email: Number, whatsapp: Number, all: Number, card: Number }, { _id: false }), default: undefined },
         gstPercent: { type: Number, default: 18, min: 0, max: 100 },
         currency: { type: String, default: currency_1.PLATFORM_CURRENCY },
         updatedAt: { type: Date },
