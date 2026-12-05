@@ -150,3 +150,83 @@ describe('a list whose guests were invited', () => {
     expect(await Invitation.countDocuments({ eventId: ev._id })).toBe(1);
   });
 });
+
+describe('giving or taking access to one session leaves the other sessions alone', () => {
+  const idOf = async (name: string) => String((await Invitee.findOne({ eventId: ev._id, name }))!._id);
+  const bulk = (ids: string[], sessionId: string, allowed: boolean) => request(app).put(`/api/v1/events/${ev._id}/invitees/session-access/bulk`).set(auth(org)).send({ inviteeIds: ids, sessionAccess: [{ sessionId, allowed }] });
+  const one = (id: string, sessionId: string, allowed: boolean) => request(app).put(`/api/v1/invitees/${id}/session-access`).set(auth(org)).send({ sessionAccess: [{ sessionId, allowed }] });
+
+  it('giving selected guests access to a session keeps every other session they had', async () => {
+    await upload(drinks, 'AB');
+    await upload(meal, 'BC');
+    expect((await bulk([await idOf('Asha'), await idOf('Bina')], meal, true)).status).toBe(200);
+    expect(await inSession(drinks)).toBe('Asha,Bina');
+    expect(await inSession(meal)).toBe('Asha,Bina,Chirag');
+  });
+
+  it('keeps each guest\'s own mix of sessions when several are selected together', async () => {
+    const dance = await newSession('Dance');
+    await upload(drinks, 'A');
+    await upload(dance, 'B');
+    await bulk([await idOf('Asha'), await idOf('Bina')], meal, true);
+    expect(await inSession(drinks)).toBe('Asha');
+    expect(await inSession(dance)).toBe('Bina');
+    expect(await inSession(meal)).toBe('Asha,Bina');
+  });
+
+  it('a guest with no written rules stays in every session when access is given, and loses only the one taken away', async () => {
+    const g = await Invitee.create({ eventId: ev._id, name: 'Dev', email: 'd@x.com', sessionAccess: [] });
+    await bulk([String(g._id)], meal, true);
+    expect([await inSession(drinks), await inSession(meal)]).toEqual(['Dev', 'Dev']);
+    await one(String(g._id), meal, false);
+    expect([await inSession(drinks), await inSession(meal)]).toEqual(['Dev', '']);
+  });
+});
+
+describe('deleting a list or a session leaves the other sessions as they were', () => {
+  const dropSession = (id: string) => request(app).delete(`/api/v1/sessions/${id}`).set(auth(org));
+  const names = async () => (await Invitee.find({ eventId: ev._id })).map((g) => g.name).sort().join(',');
+  const sameAs = async (source: string) => (await request(app).post(`/api/v1/events/${ev._id}/sessions`).set(auth(org))
+    .send({ name: 'Dance', inviteeSource: 'COPY_SESSION', sourceSessionId: source, schedule: { start: new Date(Date.now() + day + 3600e3), end: new Date(Date.now() + day + 7200e3) } })).body.data._id as string;
+
+  it('deleting a session keeps its uploaded list and every other session', async () => {
+    await upload(drinks, 'AB');
+    await upload(meal, 'BC');
+    expect((await dropSession(drinks)).status).toBe(200);
+    expect(await inSession(meal)).toBe('Bina,Chirag');
+    expect(await names()).toBe('Asha,Bina,Chirag');
+    const { sets } = await lists();
+    expect(sets.length).toBe(2);
+    expect(sets.filter((s: any) => s.sessionId === drinks)).toEqual([]); // the list no longer names a session that is gone
+  });
+
+  it('deleting the leftover list of a deleted session keeps guests who attend another session', async () => {
+    await upload(drinks, 'AB');
+    const asha = await Invitee.findOne({ eventId: ev._id, name: 'Asha' });
+    await request(app).put(`/api/v1/events/${ev._id}/invitees/session-access/bulk`).set(auth(org)).send({ inviteeIds: [String(asha!._id)], sessionAccess: [{ sessionId: meal, allowed: true }] });
+    const left = (await listOf(drinks)).id;
+    await dropSession(drinks);
+    expect((await remove(left)).status).toBe(200);
+    expect(await inSession(meal)).toBe('Asha');
+    expect(await names()).toBe('Asha');
+  });
+
+  it('deleting a list leaves a session that keeps the same invitees with its guests', async () => {
+    await upload(drinks, 'AB');
+    const dance = await sameAs(drinks);
+    expect(await inSession(dance)).toBe('Asha,Bina');
+    expect((await remove((await listOf(drinks)).id)).status).toBe(200);
+    expect(await inSession(drinks)).toBe('');
+    expect(await inSession(dance)).toBe('Asha,Bina');
+  });
+
+  it('deleting a session leaves a session that kept its invitees with them, also after the leftover list goes', async () => {
+    await upload(drinks, 'AB');
+    const dance = await sameAs(drinks);
+    const left = (await listOf(drinks)).id;
+    await dropSession(drinks);
+    expect(await inSession(dance)).toBe('Asha,Bina');
+    await remove(left);
+    expect(await inSession(dance)).toBe('Asha,Bina');
+  });
+});

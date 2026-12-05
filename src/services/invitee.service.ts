@@ -1,4 +1,5 @@
-import { inviteesAllowedFilter, inviteeAllowedInSession } from '../utils/sessionAccess';
+import { stopSharingList } from './sessionSharing';
+import { inviteesAllowedFilter, inviteeAllowedInSession, mergeSessionAccess } from '../utils/sessionAccess';
 import { meaningOf, meaningsOf } from '../utils/columnMeaning';
 import { Invitation, InvitationDeliveryStatus } from '../models/Invitation';
 import { credentialStatus } from '../utils/credentialPolicy';
@@ -299,16 +300,11 @@ export const inviteeService = {
       throw new Error('INVALID_SESSIONS');
     }
 
-    // Merge or replace? The spec asks to "Preserve the existing access entries if the operation is intended to be partial. Clearly distinguish replace-all behavior from partial updates."
-    // Let's implement replace-all for the provided session IDs. (Partial update on the array).
-    const accessMap = new Map<string, boolean>();
-    invitee.sessionAccess.forEach(sa => accessMap.set(sa.sessionId.toString(), sa.allowed));
-    
-    sessionAccess.forEach(sa => accessMap.set(sa.sessionId, sa.allowed));
-
-    const newSessionAccess = Array.from(accessMap.entries()).map(([sessionId, allowed]) => ({
-      sessionId: new mongoose.Types.ObjectId(sessionId),
-      allowed
+    // sessions not named in the request keep what the guest had
+    const eventSessions = invitee.sessionAccess.length ? [] : await Session.find({ eventId });
+    const newSessionAccess = mergeSessionAccess(invitee.sessionAccess, sessionAccess, eventSessions as any).map((sa) => ({
+      sessionId: new mongoose.Types.ObjectId(sa.sessionId),
+      allowed: sa.allowed
     }));
 
     const updated = await inviteeRepository.update(inviteeId, { sessionAccess: newSessionAccess });
@@ -342,17 +338,15 @@ export const inviteeService = {
       throw new Error('INVALID_SESSIONS');
     }
 
-    // For simplicity in bulk update, we replace the session access completely 
-    // or we can't easily do a partial merge in MongoDB without complex aggregation pipelines.
-    // The prompt says "Avoid partial database updates when the chosen operation is intended to be atomic."
-    // We will replace the sessionAccess entirely for the bulk updated invitees.
-    
-    const mappedSessionAccess = sessionAccess.map(sa => ({
-      sessionId: new mongoose.Types.ObjectId(sa.sessionId),
-      allowed: sa.allowed
-    }));
-
-    await inviteeRepository.bulkUpdateSessionAccess(inviteeIds, mappedSessionAccess);
+    // Only the sessions named change, guest by guest: the request is about those sessions and no others
+    const eventSessions = await Session.find({ eventId });
+    await inviteeRepository.bulkUpdateSessionAccess(invitees.map((g) => ({
+      id: String(g._id),
+      sessionAccess: mergeSessionAccess(g.sessionAccess, sessionAccess, eventSessions as any).map((sa) => ({
+        sessionId: new mongoose.Types.ObjectId(sa.sessionId),
+        allowed: sa.allowed
+      }))
+    })));
 
     return { success: true, updatedCount: invitees.length };
   },
@@ -385,29 +379,7 @@ export const inviteeService = {
       }
       if (movers.length === 0) return { removed: 0, onlyThisSession, notInSession };
 
-      // Stop sharing: the sessions involved get their own written access before anything is taken away
-      const listOwner = target.inviteeSource === InviteeSource.COPY_SESSION && target.sourceSessionId ? String(target.sourceSessionId) : null;
-      const copies = sessions.filter((s) => s.inviteeSource === InviteeSource.COPY_SESSION && String(s.sourceSessionId) === sessionId);
-      const give = async (from: string, to: mongoose.Types.ObjectId) => {
-        // (an entry already naming the new owner is stale: a session that shared a list was decided by that list alone)
-        await Invitee.updateMany({ eventId, 'sessionAccess.0': { $exists: true } }, { $pull: { sessionAccess: { sessionId: to } } });
-        await Invitee.updateMany({ eventId, sessionAccess: { $elemMatch: { sessionId: from, allowed: true } } }, { $push: { sessionAccess: { sessionId: to, allowed: true } } });
-      };
-      // A guest whose rules named only a stale entry would be left with none, which means "every session": give them an explicit "no" first
-      const keepExplicit = async (stale: mongoose.Types.ObjectId) => Invitee.updateMany(
-        { eventId, 'sessionAccess.sessionId': stale, 'sessionAccess.1': { $exists: false } },
-        { $push: { sessionAccess: { sessionId: new mongoose.Types.ObjectId(listOwner || sessionId), allowed: false } } }
-      );
-      if (listOwner) {
-        await keepExplicit(target._id as mongoose.Types.ObjectId);
-        await give(listOwner, target._id as mongoose.Types.ObjectId);
-        await Session.updateOne({ _id: target._id }, { inviteeSource: InviteeSource.NEW_LIST, sourceSessionId: null });
-      }
-      for (const copy of copies) {
-        await keepExplicit(copy._id as mongoose.Types.ObjectId);
-        await give(sessionId, copy._id as mongoose.Types.ObjectId);
-        await Session.updateOne({ _id: copy._id }, { inviteeSource: InviteeSource.NEW_LIST, sourceSessionId: null });
-      }
+      await stopSharingList(event._id, target, sessions);
 
       const after = await Session.find({ eventId });
       for (const g of await Invitee.find({ _id: { $in: movers }, eventId })) {

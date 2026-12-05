@@ -37,6 +37,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.inviteeService = exports.IMPORT_SET_SIZE = exports.MAX_IMPORT_ROWS = void 0;
+const sessionSharing_1 = require("./sessionSharing");
 const sessionAccess_1 = require("../utils/sessionAccess");
 const columnMeaning_1 = require("../utils/columnMeaning");
 const Invitation_1 = require("../models/Invitation");
@@ -289,14 +290,11 @@ exports.inviteeService = {
         if (sessions.length !== sessionIds.length) {
             throw new Error('INVALID_SESSIONS');
         }
-        // Merge or replace? The spec asks to "Preserve the existing access entries if the operation is intended to be partial. Clearly distinguish replace-all behavior from partial updates."
-        // Let's implement replace-all for the provided session IDs. (Partial update on the array).
-        const accessMap = new Map();
-        invitee.sessionAccess.forEach(sa => accessMap.set(sa.sessionId.toString(), sa.allowed));
-        sessionAccess.forEach(sa => accessMap.set(sa.sessionId, sa.allowed));
-        const newSessionAccess = Array.from(accessMap.entries()).map(([sessionId, allowed]) => ({
-            sessionId: new mongoose_1.default.Types.ObjectId(sessionId),
-            allowed
+        // sessions not named in the request keep what the guest had
+        const eventSessions = invitee.sessionAccess.length ? [] : await Session_1.Session.find({ eventId });
+        const newSessionAccess = (0, sessionAccess_1.mergeSessionAccess)(invitee.sessionAccess, sessionAccess, eventSessions).map((sa) => ({
+            sessionId: new mongoose_1.default.Types.ObjectId(sa.sessionId),
+            allowed: sa.allowed
         }));
         const updated = await invitee_repository_1.inviteeRepository.update(inviteeId, { sessionAccess: newSessionAccess });
         if (!updated) {
@@ -324,15 +322,15 @@ exports.inviteeService = {
         if (sessions.length !== sessionIds.length) {
             throw new Error('INVALID_SESSIONS');
         }
-        // For simplicity in bulk update, we replace the session access completely 
-        // or we can't easily do a partial merge in MongoDB without complex aggregation pipelines.
-        // The prompt says "Avoid partial database updates when the chosen operation is intended to be atomic."
-        // We will replace the sessionAccess entirely for the bulk updated invitees.
-        const mappedSessionAccess = sessionAccess.map(sa => ({
-            sessionId: new mongoose_1.default.Types.ObjectId(sa.sessionId),
-            allowed: sa.allowed
-        }));
-        await invitee_repository_1.inviteeRepository.bulkUpdateSessionAccess(inviteeIds, mappedSessionAccess);
+        // Only the sessions named change, guest by guest: the request is about those sessions and no others
+        const eventSessions = await Session_1.Session.find({ eventId });
+        await invitee_repository_1.inviteeRepository.bulkUpdateSessionAccess(invitees.map((g) => ({
+            id: String(g._id),
+            sessionAccess: (0, sessionAccess_1.mergeSessionAccess)(g.sessionAccess, sessionAccess, eventSessions).map((sa) => ({
+                sessionId: new mongoose_1.default.Types.ObjectId(sa.sessionId),
+                allowed: sa.allowed
+            }))
+        })));
         return { success: true, updatedCount: invitees.length };
     },
     /**
@@ -368,26 +366,7 @@ exports.inviteeService = {
             }
             if (movers.length === 0)
                 return { removed: 0, onlyThisSession, notInSession };
-            // Stop sharing: the sessions involved get their own written access before anything is taken away
-            const listOwner = target.inviteeSource === Session_2.InviteeSource.COPY_SESSION && target.sourceSessionId ? String(target.sourceSessionId) : null;
-            const copies = sessions.filter((s) => s.inviteeSource === Session_2.InviteeSource.COPY_SESSION && String(s.sourceSessionId) === sessionId);
-            const give = async (from, to) => {
-                // (an entry already naming the new owner is stale: a session that shared a list was decided by that list alone)
-                await Invitee_1.Invitee.updateMany({ eventId, 'sessionAccess.0': { $exists: true } }, { $pull: { sessionAccess: { sessionId: to } } });
-                await Invitee_1.Invitee.updateMany({ eventId, sessionAccess: { $elemMatch: { sessionId: from, allowed: true } } }, { $push: { sessionAccess: { sessionId: to, allowed: true } } });
-            };
-            // A guest whose rules named only a stale entry would be left with none, which means "every session": give them an explicit "no" first
-            const keepExplicit = async (stale) => Invitee_1.Invitee.updateMany({ eventId, 'sessionAccess.sessionId': stale, 'sessionAccess.1': { $exists: false } }, { $push: { sessionAccess: { sessionId: new mongoose_1.default.Types.ObjectId(listOwner || sessionId), allowed: false } } });
-            if (listOwner) {
-                await keepExplicit(target._id);
-                await give(listOwner, target._id);
-                await Session_1.Session.updateOne({ _id: target._id }, { inviteeSource: Session_2.InviteeSource.NEW_LIST, sourceSessionId: null });
-            }
-            for (const copy of copies) {
-                await keepExplicit(copy._id);
-                await give(sessionId, copy._id);
-                await Session_1.Session.updateOne({ _id: copy._id }, { inviteeSource: Session_2.InviteeSource.NEW_LIST, sourceSessionId: null });
-            }
+            await (0, sessionSharing_1.stopSharingList)(event._id, target, sessions);
             const after = await Session_1.Session.find({ eventId });
             for (const g of await Invitee_1.Invitee.find({ _id: { $in: movers }, eventId })) {
                 // a guest with no written rules attends every session: their rules are written out, without this one

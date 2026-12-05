@@ -90,8 +90,8 @@ exports.inviteeRepository = {
         doc.set(data);
         return await doc.save();
     },
-    async bulkUpdateSessionAccess(inviteeIds, sessionAccess) {
-        return await Invitee_1.Invitee.updateMany({ _id: { $in: inviteeIds } }, { $set: { sessionAccess } }, { runValidators: true });
+    async bulkUpdateSessionAccess(changes) {
+        return await Invitee_1.Invitee.bulkWrite(changes.map((c) => ({ updateOne: { filter: { _id: c.id }, update: { $set: { sessionAccess: c.sessionAccess } } } })));
     },
     async delete(inviteeId) {
         return await Invitee_1.Invitee.findByIdAndDelete(inviteeId);

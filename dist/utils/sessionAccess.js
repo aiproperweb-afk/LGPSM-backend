@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.accessSessionIdFor = accessSessionIdFor;
 exports.inviteeAllowedInSession = inviteeAllowedInSession;
+exports.mergeSessionAccess = mergeSessionAccess;
 exports.inviteesAllowedFilter = inviteesAllowedFilter;
 const Session_1 = require("../models/Session");
 // A session that keeps the same invitees as another session ("COPY_SESSION") has no invitee list of
@@ -19,6 +20,23 @@ function inviteeAllowedInSession(invitee, session) {
     const target = accessSessionIdFor(session);
     const entry = invitee.sessionAccess.find((sa) => String(sa.sessionId) === target);
     return !!entry && entry.allowed !== false;
+}
+/**
+ * A guest's session rules after a change to SOME sessions: every session not named keeps what it had. A guest with no written rules
+ * attends every session, so nothing needs writing when access is only given; before access is taken away their rules are written out.
+ */
+function mergeSessionAccess(current, changes, eventSessions) {
+    const rules = new Map();
+    if (current && current.length > 0) {
+        current.forEach((a) => rules.set(String(a.sessionId), a.allowed !== false));
+    }
+    else {
+        if (changes.every((c) => c.allowed))
+            return [];
+        eventSessions.forEach((s) => rules.set(accessSessionIdFor(s), true));
+    }
+    changes.forEach((c) => rules.set(c.sessionId, c.allowed));
+    return Array.from(rules, ([sessionId, allowed]) => ({ sessionId, allowed }));
 }
 // MongoDB filter for invitees allowed into a session (used for counts)
 function inviteesAllowedFilter(session) {

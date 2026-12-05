@@ -27,6 +27,26 @@ export function inviteeAllowedInSession(invitee: InviteeLike, session: SessionLi
   return !!entry && entry.allowed !== false;
 }
 
+/**
+ * A guest's session rules after a change to SOME sessions: every session not named keeps what it had. A guest with no written rules
+ * attends every session, so nothing needs writing when access is only given; before access is taken away their rules are written out.
+ */
+export function mergeSessionAccess(
+  current: { sessionId: unknown; allowed?: boolean }[] | undefined,
+  changes: { sessionId: string; allowed: boolean }[],
+  eventSessions: SessionLike[]
+): { sessionId: string; allowed: boolean }[] {
+  const rules = new Map<string, boolean>();
+  if (current && current.length > 0) {
+    current.forEach((a) => rules.set(String(a.sessionId), a.allowed !== false));
+  } else {
+    if (changes.every((c) => c.allowed)) return [];
+    eventSessions.forEach((s) => rules.set(accessSessionIdFor(s), true));
+  }
+  changes.forEach((c) => rules.set(c.sessionId, c.allowed));
+  return Array.from(rules, ([sessionId, allowed]) => ({ sessionId, allowed }));
+}
+
 // MongoDB filter for invitees allowed into a session (used for counts)
 export function inviteesAllowedFilter(session: SessionLike) {
   const target = accessSessionIdFor(session);

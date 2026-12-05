@@ -107,11 +107,9 @@ export const inviteeRepository = {
     return await doc.save();
   },
 
-  async bulkUpdateSessionAccess(inviteeIds: string[], sessionAccess: any[]): Promise<any> {
-    return await Invitee.updateMany(
-      { _id: { $in: inviteeIds } },
-      { $set: { sessionAccess } },
-      { runValidators: true }
+  async bulkUpdateSessionAccess(changes: { id: string; sessionAccess: any[] }[]): Promise<any> {
+    return await Invitee.bulkWrite(
+      changes.map((c) => ({ updateOne: { filter: { _id: c.id }, update: { $set: { sessionAccess: c.sessionAccess } } } }))
     );
   },
 

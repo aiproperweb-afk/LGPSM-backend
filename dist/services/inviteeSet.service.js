@@ -10,6 +10,7 @@ exports.withEventLock = withEventLock;
 exports.listNames = listNames;
 exports.restoreBlock = restoreBlock;
 const Session_1 = require("../models/Session");
+const sessionSharing_1 = require("./sessionSharing");
 const sessionAccess_1 = require("../utils/sessionAccess");
 const mongoose_1 = __importDefault(require("mongoose"));
 const Invitee_1 = require("../models/Invitee");
@@ -254,7 +255,7 @@ exports.inviteeSetService = {
             };
         };
         const out = sets.map((s) => shape(String(s._id), {
-            name: shown.get(String(s._id)) ?? s.name, fileName: s.name, source: 'EXCEL', mode: s.mode, sessionId: s.sessionId ? String(s.sessionId) : null, createdAt: s.createdAt,
+            name: shown.get(String(s._id)) ?? s.name, fileName: s.name, source: 'EXCEL', mode: s.mode, sessionId: boundTo.get(String(s._id)) ? String(s.sessionId) : null, createdAt: s.createdAt,
             uploadedBy: s.createdBy ? people.get(String(s.createdBy)) || null : null, importedCount: s.importedCount ?? null
         }));
         // guests added by hand have no file: show when the first of them was added
@@ -352,7 +353,7 @@ exports.inviteeSetService = {
         const target = parseListId(setId);
         return withEventLock(eventId, async () => {
             const eid = new mongoose_1.default.Types.ObjectId(eventId);
-            const [sessions, lists, guests] = await Promise.all([
+            let [sessions, lists, guests] = await Promise.all([
                 Session_1.Session.find({ eventId: eid }).sort({ 'schedule.start': 1 }),
                 InviteeSet_1.InviteeSet.find({ eventId: eid, removedAt: null }).sort({ createdAt: 1 }),
                 Invitee_1.Invitee.find({ eventId: eid })
@@ -361,10 +362,10 @@ exports.inviteeSetService = {
             if (target.kind === 'list' && !list)
                 throw fail(404, 'List not found');
             const view = target.kind === 'session' ? await ownSession(eid, target.id) : null;
-            // (a list whose session has since been deleted is treated like a list of the whole event)
+            // (a list whose session has since been deleted belongs to no session: guests who attend any session are kept)
             const session = view ?? (list?.sessionId ? sessions.find((s) => String(s._id) === String(list.sessionId)) : null) ?? null;
             const sessionId = session ? String(session._id) : null;
-            const affected = guests.filter((g) => (list ? (0, exports.listHolds)(list, g) : view ? (0, sessionAccess_1.inviteeAllowedInSession)(g, view) : !g.inviteeSetId));
+            let affected = guests.filter((g) => (list ? (0, exports.listHolds)(list, g) : view ? (0, sessionAccess_1.inviteeAllowedInSession)(g, view) : !g.inviteeSetId));
             if (!list && affected.length === 0)
                 throw fail(404, 'List not found');
             const shown = session ? affected.filter((g) => (0, sessionAccess_1.inviteeAllowedInSession)(g, session)) : affected;
@@ -372,6 +373,14 @@ exports.inviteeSetService = {
             const blocked = deleteBlock(event, shown, activity);
             if (blocked)
                 throw fail(409, blocked, 'SET_LOCKED');
+            // sessions that keep the same invitees as this one hold on to them: only the chosen session's list is being deleted
+            if (session) {
+                await (0, sessionSharing_1.stopSharingList)(eid, session, sessions);
+                [sessions, guests] = await Promise.all([Session_1.Session.find({ eventId: eid }).sort({ 'schedule.start': 1 }), Invitee_1.Invitee.find({ eventId: eid })]);
+                const ids = new Set(affected.map((g) => String(g._id)));
+                affected = guests.filter((g) => ids.has(String(g._id)));
+            }
+            const sessionGone = !!list?.sessionId && !session;
             const actorId = mongoose_1.default.Types.ObjectId.isValid(actor.userId) ? new mongoose_1.default.Types.ObjectId(actor.userId) : null;
             const ownIds = sessions.filter((s) => (0, sessionAccess_1.accessSessionIdFor)(s) === String(s._id)).map((s) => String(s._id));
             const erase = [], setAsideIds = [];
@@ -393,6 +402,9 @@ exports.inviteeSetService = {
                         gone = !next.some((a) => a.allowed);
                         removedFromSession++;
                     }
+                }
+                else if (sessionGone && sessions.some((x) => (0, sessionAccess_1.inviteeAllowedInSession)(g, x))) {
+                    // the session this list was for no longer exists: their place in other sessions is not part of it
                 }
                 else if (others.length === 0) {
                     gone = true;
