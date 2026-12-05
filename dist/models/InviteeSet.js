@@ -49,6 +49,7 @@ const InviteeSetSchema = new mongoose_1.Schema({
     createdBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User' },
     createdByRole: { type: String },
     importedCount: { type: Number, default: 0 },
+    memberIds: { type: [{ type: mongoose_1.Schema.Types.ObjectId, ref: 'Invitee' }], default: [] },
     removedAt: { type: Date, default: null },
     removedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', default: null }
 }, { timestamps: { createdAt: true, updatedAt: false } });

@@ -20,6 +20,8 @@ export interface IInviteeSet extends Document {
   createdByRole?: string;
   /** Guests this upload added (rows that matched someone already on the event are not counted) */
   importedCount?: number;
+  /** Guests of this list whose record belongs to an earlier list: people already on the event who were also in this file */
+  memberIds?: mongoose.Types.ObjectId[];
   /** Set when the organizer deleted this (empty) list: it leaves the active lists but stays in the list history */
   removedAt?: Date | null;
   removedBy?: mongoose.Types.ObjectId | null;
@@ -36,6 +38,7 @@ const InviteeSetSchema = new Schema<IInviteeSet>(
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
     createdByRole: { type: String },
     importedCount: { type: Number, default: 0 },
+    memberIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Invitee' }], default: [] },
     removedAt: { type: Date, default: null },
     removedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null }
   },

@@ -83,13 +83,13 @@ describe('deleting and renaming an uploaded list', () => {
     expect(listing.body.data.removedLists[0]).toMatchObject({ name: 'All sessions_set_1', fileName: 'guests.xlsx' });
   });
 
-  it('refuses a locked list (an invitation was sent from it), for delete and for rename', async () => {
+  it('keeps a locked list (an invitation was sent from it) from deletion before the event is over, but lets it be renamed', async () => {
     const set: any = await InviteeSet.create({ eventId: ev._id, name: 'sent.xlsx', mode: ImportMode.APPEND });
     await Invitee.create({ eventId: ev._id, name: 'Sent Guest', email: 's@x.com', inviteeSetId: set._id, invitationStatus: 'SENT' });
     const del = await request(app).delete(`${sets(String(ev._id))}/${set._id}`).set(auth(org));
     expect(del.status).toBe(409);
     expect(del.body.code).toBe('SET_LOCKED');
-    expect((await request(app).patch(`${sets(String(ev._id))}/${set._id}`).set(auth(org)).send({ name: 'x' })).status).toBe(409);
+    expect((await request(app).patch(`${sets(String(ev._id))}/${set._id}`).set(auth(org)).send({ name: 'x' })).status).toBe(200);
     expect(await Invitee.countDocuments({ eventId: ev._id })).toBe(1);
   });
 

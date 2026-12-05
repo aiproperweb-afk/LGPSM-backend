@@ -101,6 +101,9 @@ function withCredential(invitees, event) {
 }
 exports.inviteeService = {
     async createInvitee(eventId, organizerId, data, role) {
+        return (0, inviteeSet_service_1.withEventLock)(eventId, () => exports.inviteeService.createInviteeNow(eventId, organizerId, data, role));
+    },
+    async createInviteeNow(eventId, organizerId, data, role) {
         const event = await (0, eventAccess_1.findManageableEvent)(eventId, organizerId, role);
         if (!event) {
             throw new Error('EVENT_NOT_FOUND');
@@ -136,11 +139,15 @@ exports.inviteeService = {
             filter.rsvpStatus = options.rsvpStatus;
         if (options.invitationStatus)
             filter.invitationStatus = options.invitationStatus;
+        const andConditions = [];
         if (options.inviteeSet === 'MANUAL')
             filter.inviteeSetId = null;
-        else if (options.inviteeSet)
-            filter.inviteeSetId = new mongoose_1.default.Types.ObjectId(options.inviteeSet);
-        const andConditions = [];
+        else if (options.inviteeSet) {
+            // everyone in the list, also those whose record an earlier list holds
+            const listId = new mongoose_1.default.Types.ObjectId(options.inviteeSet);
+            const list = await InviteeSet_1.InviteeSet.findOne({ _id: listId, eventId }).select('memberIds').lean();
+            andConditions.push((0, inviteeSet_service_1.listFilter)({ _id: listId, memberIds: list?.memberIds }));
+        }
         if (options.sessionAccessId) {
             andConditions.push({
                 $or: [
@@ -236,6 +243,10 @@ exports.inviteeService = {
         return (0, inviteeSet_service_1.lockedSetKeys)(members, await (0, inviteeSet_service_1.loadActivity)(invitee.eventId, members)).size > 0;
     },
     async updateInvitee(inviteeId, organizerId, input) {
+        const guest = await exports.inviteeService.getInviteeById(inviteeId, organizerId);
+        return (0, inviteeSet_service_1.withEventLock)(String(guest.eventId), () => exports.inviteeService.updateInviteeNow(inviteeId, organizerId, input));
+    },
+    async updateInviteeNow(inviteeId, organizerId, input) {
         // The food choice belongs to the guest (invitation page): an organizer's edit cannot set or change it
         const data = pickGuestDetails(input, ['rsvpStatus']);
         const invitee = await this.getInviteeById(inviteeId, organizerId); // Ensures ownership
@@ -265,6 +276,10 @@ exports.inviteeService = {
         return updated;
     },
     async updateSessionAccess(inviteeId, organizerId, sessionAccess) {
+        const guest = await exports.inviteeService.getInviteeById(inviteeId, organizerId);
+        return (0, inviteeSet_service_1.withEventLock)(String(guest.eventId), () => exports.inviteeService.updateSessionAccessNow(inviteeId, organizerId, sessionAccess));
+    },
+    async updateSessionAccessNow(inviteeId, organizerId, sessionAccess) {
         const invitee = await this.getInviteeById(inviteeId, organizerId);
         await this.assertGuestEventOpen(invitee);
         const eventId = invitee.eventId.toString();
@@ -290,6 +305,9 @@ exports.inviteeService = {
         return updated;
     },
     async bulkUpdateSessionAccess(eventId, organizerId, inviteeIds, sessionAccess) {
+        return (0, inviteeSet_service_1.withEventLock)(eventId, () => exports.inviteeService.bulkUpdateSessionAccessNow(eventId, organizerId, inviteeIds, sessionAccess));
+    },
+    async bulkUpdateSessionAccessNow(eventId, organizerId, inviteeIds, sessionAccess) {
         const event = await (0, eventAccess_1.findManageableEvent)(eventId, organizerId);
         if (!event) {
             throw new Error('EVENT_NOT_FOUND');
@@ -383,6 +401,10 @@ exports.inviteeService = {
         });
     },
     async deleteInvitee(inviteeId, organizerId, actorRole = 'ORGANIZER') {
+        const guest = await exports.inviteeService.getInviteeById(inviteeId, organizerId);
+        return (0, inviteeSet_service_1.withEventLock)(String(guest.eventId), () => exports.inviteeService.deleteInviteeNow(inviteeId, organizerId, actorRole));
+    },
+    async deleteInviteeNow(inviteeId, organizerId, actorRole = 'ORGANIZER') {
         const invitee = await this.getInviteeById(inviteeId, organizerId);
         await this.assertGuestEventOpen(invitee);
         // A guest nothing has happened to, in an open or hand-made list, is simply deleted. Anyone who was invited, answered,
@@ -637,6 +659,9 @@ exports.inviteeService = {
         const seenEmails = new Set();
         const seenMobiles = new Set();
         const toInsert = [];
+        // A session's list holds everyone in its file, also people the event already had (they are not copied, the list shares them)
+        const sessionOwnLists = targetSession ? await InviteeSet_1.InviteeSet.find({ eventId, sessionId: targetSession._id, removedAt: null }).lean() : [];
+        const shared = [];
         for (let i = 0; i < dataRows.length; i++) {
             const row = dataRows[i];
             if (!holdsGuest(row))
@@ -721,6 +746,8 @@ exports.inviteeService = {
             }
             if (existing) {
                 matchedIds.add(String(existing._id));
+                if (targetSession && !sessionOwnLists.some((l) => (0, inviteeSet_service_1.listHolds)(l, existing)))
+                    shared.push(existing._id);
                 if (hasHistory(existing) || inLockedSet(existing))
                     results.alreadyInvited++;
                 const access = new Map((existing.sessionAccess || []).map((sa) => [String(sa.sessionId), sa.allowed]));
@@ -811,10 +838,11 @@ exports.inviteeService = {
         const baseName = (options.fileName || 'Uploaded list').slice(0, 190);
         if (dryRun) {
             results.imported = toInsert.length;
-            results.setsToCreate = Math.ceil(toInsert.length / exports.IMPORT_SET_SIZE);
+            results.setsToCreate = Math.ceil((toInsert.length + shared.length) / exports.IMPORT_SET_SIZE);
         }
-        else if (toInsert.length > 0) {
-            const parts = Math.ceil(toInsert.length / exports.IMPORT_SET_SIZE);
+        else if (toInsert.length + shared.length > 0) {
+            const entries = [...toInsert, ...shared.map((sharedId) => ({ sharedId }))];
+            const parts = Math.ceil(entries.length / exports.IMPORT_SET_SIZE);
             const takeBack = async () => {
                 if (!newSetIds.length)
                     return;
@@ -823,7 +851,8 @@ exports.inviteeService = {
             };
             try {
                 for (let part = 0; part < parts; part++) {
-                    const chunk = toInsert.slice(part * exports.IMPORT_SET_SIZE, (part + 1) * exports.IMPORT_SET_SIZE);
+                    const chunk = entries.slice(part * exports.IMPORT_SET_SIZE, (part + 1) * exports.IMPORT_SET_SIZE);
+                    const rows = chunk.filter((e) => !e.sharedId);
                     const created = await InviteeSet_1.InviteeSet.create({
                         eventId: new mongoose_1.default.Types.ObjectId(eventId),
                         sessionId: targetSession ? targetSession._id : null,
@@ -831,11 +860,13 @@ exports.inviteeService = {
                         mode,
                         createdBy: new mongoose_1.default.Types.ObjectId(organizerId),
                         createdByRole: options.role,
-                        importedCount: chunk.length
+                        importedCount: chunk.length,
+                        memberIds: chunk.filter((e) => e.sharedId).map((e) => e.sharedId)
                     });
                     newSetIds.push(created._id);
-                    chunk.forEach((row) => { row.inviteeSetId = created._id; });
-                    await invitee_repository_1.inviteeRepository.insertMany(chunk);
+                    rows.forEach((row) => { row.inviteeSetId = created._id; });
+                    if (rows.length)
+                        await invitee_repository_1.inviteeRepository.insertMany(rows);
                 }
             }
             catch (err) {
@@ -925,7 +956,7 @@ exports.inviteeService = {
             results.preview = {
                 totalRows: results.totalRows, validNew: results.imported, duplicateRows: results.duplicateCount, matchedExistingGuests: matchedIds.size, alreadyInvited: results.alreadyInvited,
                 existingActive: existingInvitees.length, lockedGuestsKept: lockedKept, lockedInvitedKept, lockedNotInvitedKept: lockedKept - lockedInvitedKept, failedKept: results.failedKept, unknownKept: results.unknownKept,
-                wouldSetAside: results.archived, preservedSets: results.preservedSets, rejectedRows: results.rejected, errors: results.errors.slice(0, 20)
+                wouldSetAside: results.archived, removedFromSession: results.removed - results.archived, preservedSets: results.preservedSets, rejectedRows: results.rejected, errors: results.errors.slice(0, 20)
             };
             return results;
         }

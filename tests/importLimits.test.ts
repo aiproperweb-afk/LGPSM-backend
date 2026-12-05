@@ -1,5 +1,5 @@
 // One upload holds up to 5000 guests and is stored as lists of at most 500; more than that is arranged through the contact page; and
-// only one upload runs at a time per person and event, with a short cooldown after a successful one.
+// only one upload runs at a time per person and event.
 import mongoose from 'mongoose';
 import supertest from 'supertest';
 import xlsx from 'xlsx';
@@ -7,6 +7,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import app from '../src/app';
 import { User, Role } from '../src/models/User';
 import { Event } from '../src/models/Event';
+import { Session } from '../src/models/Session';
 import { Invitee } from '../src/models/Invitee';
 import { InviteeSet } from '../src/models/InviteeSet';
 import { generateAccessToken } from '../src/utils/token';
@@ -65,11 +66,11 @@ describe('upload size, lists of 500, one at a time', () => {
   });
 });
 
-describe('one upload at a time, and a cooldown', () => {
+describe('one upload at a time', () => {
   beforeAll(() => { process.env.ENABLE_RATE_LIMIT_TESTS = 'true'; });
   afterAll(() => { delete process.env.ENABLE_RATE_LIMIT_TESTS; });
 
-  it('refuses a second upload while the first runs, a repeat inside the cooldown, and lets a preview through', async () => {
+  it('refuses a second upload while the first runs, and takes the next as soon as it has finished', async () => {
     const mongo2 = await MongoMemoryServer.create();
     await mongoose.disconnect();
     await mongoose.connect(mongo2.getUri());
@@ -88,15 +89,11 @@ describe('one upload at a time, and a cooldown', () => {
     const statuses = [a.status, b.status].sort();
     expect(statuses).toEqual([200, 409]);
     expect([a, b].find((r) => r.status === 409)!.body.code).toBe('UPLOAD_IN_PROGRESS');
-    // straight after a success: the cooldown
-    const again = await send('c', 5);
-    expect(again.status).toBe(429);
-    expect(again.body.code).toBe('UPLOAD_COOLDOWN');
-    expect(again.body.retryAfterSeconds).toBeGreaterThan(0);
-    expect(Number(again.headers['retry-after'])).toBeGreaterThan(0);
-    // a preview is never held up by it
-    const preview = await send('d', 5, { dryRun: 'true' });
-    expect(preview.status).toBe(200);
+    // no waiting time after a success: the same session or another may be uploaded to straight away
+    const [first, second] = await Session.create(['One', 'Two'].map((name) => ({ eventId: event._id, name, schedule: event.schedule })));
+    for (const [tag, sessionId] of [['c', first._id], ['d', second._id], ['e', second._id]] as const) {
+      expect((await send(tag, 5, { sessionId: String(sessionId) })).status).toBe(200);
+    }
     await mongoose.disconnect();
     await mongo2.stop();
   });

@@ -1,5 +1,5 @@
 import { Session } from '../models/Session';
-import { inviteesAllowedFilter, inviteeAllowedInSession } from '../utils/sessionAccess';
+import { accessSessionIdFor, inviteesAllowedFilter, inviteeAllowedInSession } from '../utils/sessionAccess';
 import mongoose from 'mongoose';
 import { Invitee, IInvitee, InvitationStatus, RsvpStatus } from '../models/Invitee';
 import { InviteeSet } from '../models/InviteeSet';
@@ -100,6 +100,43 @@ export function withEventLock<T>(eventId: string, fn: () => Promise<T>): Promise
   return run;
 }
 
+const SESSION_VIEW = 'session:';
+type ListLike = { _id: unknown; sessionId?: unknown; memberIds?: unknown[] };
+
+/** A list's guests: the ones whose record it holds, and the ones it shares with an earlier list */
+export const listHolds = (list: ListLike, guest: Pick<IInvitee, 'inviteeSetId'> & { _id?: unknown }): boolean =>
+  setKeyOf(guest) === String(list._id) || (list.memberIds || []).some((id) => String(id) === String(guest._id));
+
+export const listFilter = (list: ListLike) => ({ $or: [{ inviteeSetId: list._id }, { _id: { $in: list.memberIds || [] } }] });
+
+/** The event ran (it has ended or was closed). A cancelled event did not, so its lists stay. */
+const eventIsOver = (event: any): boolean => event.status !== EventStatus.CANCELLED && (event.status === EventStatus.COMPLETED || eventHasEnded(event));
+
+const KEPT_UNTIL_OVER = 'Invitations were sent or tried for guests of this list, or one of them answered or checked in. It can be deleted after the event is over.';
+
+/** Why a list cannot be deleted now; null when it can */
+function deleteBlock(event: any, members: IInvitee[], activity: Map<string, GuestActivity>): string | null {
+  if (event.status === EventStatus.CANCELLED) return 'This event is cancelled, so its lists are kept.';
+  if (eventIsOver(event)) return null;
+  return members.some((m) => !neverAttempted(activity.get(String(m._id))!)) ? KEPT_UNTIL_OVER : null;
+}
+
+/** Which list an id names: an uploaded one, the guests added by hand, or a session that has no list of its own */
+function parseListId(setId: string): { kind: 'list' | 'manual' | 'session'; id: string } {
+  if (setId === LEGACY_SET) return { kind: 'manual', id: '' };
+  const session = setId.startsWith(SESSION_VIEW);
+  const id = session ? setId.slice(SESSION_VIEW.length) : setId;
+  if (!mongoose.Types.ObjectId.isValid(id)) throw fail(400, 'Invalid list id');
+  return { kind: session ? 'session' : 'list', id };
+}
+
+async function ownSession(eventId: unknown, sessionId: string) {
+  const session: any = await Session.findOne({ _id: sessionId, eventId: eventId as never });
+  if (!session) throw fail(404, 'List not found');
+  if (accessSessionIdFor(session) !== String(session._id)) throw fail(409, `"${session.name}" keeps the same invitees as another session; change that session's list instead.`, 'SHARED_LIST');
+  return session;
+}
+
 const mobileKey = (m?: string) => whatsappService.normalizePhoneNumber(m);
 const fail = (statusCode: number, message: string, code?: string) => Object.assign(new Error(message), { statusCode, code, message });
 
@@ -147,7 +184,7 @@ export async function listNames(eventId: unknown): Promise<Map<string, string>> 
 
 export const inviteeSetService = {
   async list(actor: Actor, eventId: string) {
-    await manageableEvent(actor, eventId);
+    const event = await manageableEvent(actor, eventId);
     const eid = new mongoose.Types.ObjectId(eventId);
     const [invitees, sets] = await Promise.all([
       Invitee.find({ eventId: eid }).select('inviteeSetId invitationStatus rsvpStatus qrTokenHash createdAt sessionAccess').lean<IInvitee[]>(),
@@ -158,17 +195,21 @@ export const inviteeSetService = {
     // lists the organizer deleted stay as history only; they are not active lists
     sets.splice(0, sets.length, ...allSets.filter((s) => !s.removedAt));
     const activity = await loadActivity(eid, invitees);
-    const reasons = lockReasonsBySet(invitees, activity);
+    // every list a guest is in: the one holding their record, and the ones sharing them
+    const sharedIn = new Map<string, string[]>();
+    for (const s of sets as any[]) for (const id of s.memberIds || []) sharedIn.set(String(id), [...(sharedIn.get(String(id)) || []), String(s._id)]);
+    const keysOf = (inv: IInvitee) => [...new Set([setKeyOf(inv), ...(sharedIn.get(String(inv._id)) || [])])];
     // when invitations from each list went out: the first and the latest successful hand-off
-    const setOf = new Map(invitees.map((i) => [String(i._id), setKeyOf(i)]));
+    const setsOf = new Map(invitees.map((i) => [String(i._id), keysOf(i)]));
     const sentRows = await Invitation.find({ eventId: eid, status: InvitationDeliveryStatus.SENT }).select('inviteeId sentAt createdAt').lean();
     const sentSpan = new Map<string, { first: Date; last: Date }>();
     for (const row of sentRows as any[]) {
-      const k = setOf.get(String(row.inviteeId));
       const at: Date | undefined = row.sentAt || row.createdAt;
-      if (!k || !at) continue;
-      const cur = sentSpan.get(k);
-      sentSpan.set(k, cur ? { first: at < cur.first ? at : cur.first, last: at > cur.last ? at : cur.last } : { first: at, last: at });
+      if (!at) continue;
+      for (const k of setsOf.get(String(row.inviteeId)) || []) {
+        const cur = sentSpan.get(k);
+        sentSpan.set(k, cur ? { first: at < cur.first ? at : cur.first, last: at > cur.last ? at : cur.last } : { first: at, last: at });
+      }
     }
     const aside = await Invitee.aggregate([{ $match: { eventId: eid, archivedAt: { $ne: null } } }, { $group: { _id: { $ifNull: ['$inviteeSetId', LEGACY_SET] }, n: { $sum: 1 } } }]).option({ includeArchived: true } as any);
     const asideBySet = new Map<string, number>(aside.map((r: any) => [String(r._id), r.n]));
@@ -176,27 +217,31 @@ export const inviteeSetService = {
     // a list uploaded to one session counts the guests who can still attend it (a guest removed from that session is no longer in it)
     const sessionsOfEvent = await Session.find({ eventId: eid }).lean();
     const boundTo = new Map((sets as any[]).filter((s) => s.sessionId).map((s) => [String(s._id), sessionsOfEvent.find((x: any) => String(x._id) === String(s.sessionId))]));
+    const membersByKey = new Map<string, IInvitee[]>();
     for (const inv of invitees) {
-      const k = setKeyOf(inv);
-      const bound = boundTo.get(k);
-      if (bound && !inviteeAllowedInSession(inv, bound as any)) continue;
-      const r = rows.get(k) || { total: 0, sent: 0, notSent: 0, failed: 0, unknown: 0, rsvp: 0, checkedIn: 0 };
-      const a = activity.get(String(inv._id))!;
-      r.total++;
-      const state = deliveryStateOf(a);
-      if (state === 'SENT') r.sent++; else if (state === 'UNKNOWN') r.unknown++; else if (state === 'FAILED') r.failed++; else r.notSent++;
-      if (a.rsvp) r.rsvp++;
-      if (a.checkedIn) r.checkedIn++;
-      rows.set(k, r);
+      for (const k of keysOf(inv)) {
+        const bound = boundTo.get(k);
+        if (bound && !inviteeAllowedInSession(inv, bound as any)) continue;
+        const r = rows.get(k) || { total: 0, sent: 0, notSent: 0, failed: 0, unknown: 0, rsvp: 0, checkedIn: 0 };
+        const a = activity.get(String(inv._id))!;
+        r.total++;
+        const state = deliveryStateOf(a);
+        if (state === 'SENT') r.sent++; else if (state === 'UNKNOWN') r.unknown++; else if (state === 'FAILED') r.failed++; else r.notSent++;
+        if (a.rsvp) r.rsvp++;
+        if (a.checkedIn) r.checkedIn++;
+        rows.set(k, r);
+        membersByKey.set(k, [...(membersByKey.get(k) || []), inv]);
+      }
     }
     const people = await nameMap(sets.map((s: any) => s.createdBy));
     const shown = await listNames(eid);
     const shape = (id: string, base: Record<string, unknown>) => {
       const r = rows.get(id) || { total: 0, sent: 0, notSent: 0, failed: 0, unknown: 0, rsvp: 0, checkedIn: 0 };
-      const why = reasons.get(id);
-      const locked = !!why;
+      const locked = r.sent + r.rsvp + r.checkedIn > 0;
+      const why = locked ? { sent: r.sent, rsvp: r.rsvp, checkedIn: r.checkedIn } : null;
+      const blocked = deleteBlock(event, membersByKey.get(id) || [], activity);
       return {
-        id, ...base, ...r, unsent: r.notSent, setAside: asideBySet.get(id) || 0, locked,
+        id, ...base, ...r, deletable: blocked === null, deleteBlockedReason: blocked, unsent: r.notSent, setAside: asideBySet.get(id) || 0, locked,
         // why the list is in this state (empty when Open)
         lockReasons: why ? { sentGuests: why.sent, answeredRsvp: why.rsvp, checkedIn: why.checkedIn } : null,
         // guests a Replace could still set aside: never attempted, and only in an Open list
@@ -226,10 +271,10 @@ export const inviteeSetService = {
       const own = new Set((sets as any[]).filter((x) => x.sessionId).map((x) => String(x.sessionId)));
       for (const sess of sessions) {
         if (own.has(String(sess._id))) continue;
-        const ids = await Invitee.find({ eventId: eid, ...inviteesAllowedFilter(sess as any) }).select('_id').lean();
-        if (ids.length === 0) continue;
+        const allowed = invitees.filter((i) => inviteeAllowedInSession(i, sess as any));
+        if (allowed.length === 0) continue;
         const r = { total: 0, sent: 0, notSent: 0, failed: 0, unknown: 0, rsvp: 0, checkedIn: 0 };
-        for (const { _id } of ids) {
+        for (const { _id } of allowed) {
           const a = activity.get(String(_id));
           if (!a) continue;
           r.total++;
@@ -238,7 +283,10 @@ export const inviteeSetService = {
           if (a.rsvp) r.rsvp++;
           if (a.checkedIn) r.checkedIn++;
         }
-        sessionLists.push({ id: `session:${sess._id}`, name: sess.name, source: 'SESSION', mode: 'APPEND', sessionId: String(sess._id), createdAt: null, uploadedBy: null, importedCount: null, ...r, unsent: r.notSent, setAside: 0, locked: false, lockReasons: null, replaceableGuests: 0, firstSentAt: null, lastSentAt: null });
+        // a session that shares another's guests is changed through that session
+        const shared = accessSessionIdFor(sess as any) !== String(sess._id);
+        const blocked = shared ? 'This session keeps the same invitees as another session; change that session\'s list instead.' : deleteBlock(event, allowed, activity);
+        sessionLists.push({ id: `session:${sess._id}`, name: sess.name, source: 'SESSION', mode: 'APPEND', sessionId: String(sess._id), createdAt: null, uploadedBy: null, importedCount: null, ...r, unsent: r.notSent, setAside: 0, locked: false, lockReasons: null, replaceableGuests: 0, firstSentAt: null, lastSentAt: null, shared, deletable: blocked === null, deleteBlockedReason: blocked });
       }
     }
     const removedBy = await nameMap(removedSets.map((s: any) => s.removedBy));
@@ -281,29 +329,109 @@ export const inviteeSetService = {
   },
 
   /**
-   * Deletes an uploaded list. Only an Open list can go (nothing sent, answered or checked in from it): its guests, who were never
-   * contacted, are removed with it. The list's record stays as history (when it was uploaded, by whom, when and by whom it was deleted),
-   * and so do its set-aside guests. A Locked list is refused.
+   * Deletes a list: its guests leave THIS list and, for a session's list, only that session. A guest who is also in another list, or who can
+   * attend another session, stays; one who has nothing else left is removed from the event. Before the event is over a list is kept once any
+   * of its guests was contacted, answered or checked in; afterwards it can be deleted, and such guests are set aside, never erased.
+   * `setId` is an uploaded list, `legacy` (guests added by hand) or `session:<id>` (a session without a list of its own).
    */
   async removeList(actor: Actor, eventId: string, setId: string) {
     const event = await manageableEvent(actor, eventId);
-    if (event.status === EventStatus.COMPLETED || event.status === EventStatus.CANCELLED || eventHasEnded(event)) throw fail(409, 'This event is over or closed, so its invitee lists cannot be changed.', 'EVENT_CLOSED');
-    if (!mongoose.Types.ObjectId.isValid(setId)) throw fail(400, 'Invalid list id');
+    const target = parseListId(setId);
     return withEventLock(eventId, async () => {
-      const list: any = await InviteeSet.findOne({ _id: setId, eventId, removedAt: null });
-      if (!list) throw fail(404, 'List not found');
-      const members = await Invitee.find({ eventId, inviteeSetId: list._id });
-      if (members.length > 0) {
-        const activity = await loadActivity(list.eventId, members);
-        if (members.some((m) => !neverAttempted(activity.get(String(m._id))!)) || lockedSetKeys(members, activity).size > 0) {
-          throw fail(409, 'Invitations were already sent from this list (or a guest answered or checked in), so it is locked and cannot be deleted.', 'SET_LOCKED');
+      const eid = new mongoose.Types.ObjectId(eventId);
+      const [sessions, lists, guests] = await Promise.all([
+        Session.find({ eventId: eid }).sort({ 'schedule.start': 1 }),
+        InviteeSet.find({ eventId: eid, removedAt: null }).sort({ createdAt: 1 }),
+        Invitee.find({ eventId: eid })
+      ]);
+      const list: any = target.kind === 'list' ? lists.find((l) => String(l._id) === target.id) : null;
+      if (target.kind === 'list' && !list) throw fail(404, 'List not found');
+      const view: any = target.kind === 'session' ? await ownSession(eid, target.id) : null;
+      // (a list whose session has since been deleted is treated like a list of the whole event)
+      const session: any = view ?? (list?.sessionId ? sessions.find((s) => String(s._id) === String(list.sessionId)) : null) ?? null;
+      const sessionId: string | null = session ? String(session._id) : null;
+      const affected = guests.filter((g) => (list ? listHolds(list, g) : view ? inviteeAllowedInSession(g, view) : !g.inviteeSetId));
+      if (!list && affected.length === 0) throw fail(404, 'List not found');
+      const shown = session ? affected.filter((g) => inviteeAllowedInSession(g, session)) : affected;
+      const activity = await loadActivity(eid, affected);
+      const blocked = deleteBlock(event, shown, activity);
+      if (blocked) throw fail(409, blocked, 'SET_LOCKED');
+
+      const actorId = mongoose.Types.ObjectId.isValid(actor.userId) ? new mongoose.Types.ObjectId(actor.userId) : null;
+      const ownIds = sessions.filter((s) => accessSessionIdFor(s as any) === String(s._id)).map((s) => String(s._id));
+      const erase: unknown[] = [], setAsideIds: unknown[] = [];
+      // guests who stay but whose record this list held, and who are in no other list: they get a list for a session they still attend
+      const homeless = new Map<string, IInvitee[]>();
+      let removedFromSession = 0;
+      for (const g of affected) {
+        const others: any[] = lists.filter((l) => String(l._id) !== String(list?._id) && listHolds(l, g));
+        const rules = g.sessionAccess.map((a) => ({ sessionId: String(a.sessionId), allowed: a.allowed }));
+        let next: { sessionId: string; allowed: boolean }[] | null = null;
+        let gone = false;
+        if (sessionId) {
+          // another list of this same session still puts them there
+          const covered = !view && others.some((o) => String(o.sessionId) === sessionId);
+          if (!covered && inviteeAllowedInSession(g, session)) {
+            // no written rules means "every session": write them out, without this one
+            const written = rules.length ? rules : ownIds.map((id) => ({ sessionId: id, allowed: true }));
+            next = [...written.filter((a) => a.sessionId !== sessionId), { sessionId, allowed: false }];
+            gone = !next.some((a) => a.allowed);
+            removedFromSession++;
+          }
+        } else if (others.length === 0) {
+          gone = true;
+        } else if (others.every((o) => o.sessionId)) {
+          // what is left is the sessions their other lists put them in
+          next = [...new Set(others.map((o) => String(o.sessionId)))].map((id) => ({ sessionId: id, allowed: true }));
         }
-        await Invitee.deleteMany({ _id: { $in: members.map((m) => m._id) } });
+
+        if (gone) {
+          (neverAttempted(activity.get(String(g._id))!) ? erase : setAsideIds).push(g._id);
+          continue;
+        }
+        const changes: Record<string, unknown> = {};
+        if (next) changes.sessionAccess = next.map((a) => ({ sessionId: new mongoose.Types.ObjectId(a.sessionId), allowed: a.allowed }));
+        const heldHere = list ? String(g.inviteeSetId) === String(list._id) : target.kind === 'manual';
+        if (heldHere) {
+          if (others[0]) {
+            changes.inviteeSetId = others[0]._id;
+            await InviteeSet.updateOne({ _id: others[0]._id }, { $pull: { memberIds: g._id } });
+          } else {
+            const stillIn = (next ?? rules).find((a) => a.allowed)?.sessionId ?? ownIds.find((id) => id !== sessionId) ?? '';
+            homeless.set(stillIn, [...(homeless.get(stillIn) || []), g]);
+          }
+        }
+        if (Object.keys(changes).length) await Invitee.updateOne({ _id: g._id }, { $set: changes });
       }
-      list.removedAt = new Date();
-      list.removedBy = mongoose.Types.ObjectId.isValid(actor.userId) ? new mongoose.Types.ObjectId(actor.userId) : null;
-      await list.save();
-      return { id: String(list._id), name: (await listNames(list.eventId)).get(String(list._id)) ?? list.name, removedAt: list.removedAt, guestsRemoved: members.length };
+
+      for (const [stillIn, group] of homeless) {
+        const home = await InviteeSet.create({
+          eventId: eid, sessionId: stillIn ? new mongoose.Types.ObjectId(stillIn) : null, name: 'Guest list', mode: 'APPEND',
+          createdBy: actorId ?? undefined, createdByRole: actor.role, importedCount: group.length
+        });
+        await Invitee.updateMany({ _id: { $in: group.map((g) => g._id) } }, { $set: { inviteeSetId: home._id } });
+      }
+      if (erase.length) {
+        await Invitee.deleteMany({ _id: { $in: erase } });
+        await InviteeSet.updateMany({ eventId: eid }, { $pull: { memberIds: { $in: erase } } });
+      }
+      if (setAsideIds.length) {
+        await Invitee.updateMany({ _id: { $in: setAsideIds } }, { $set: { archivedAt: new Date(), archivedReason: 'REMOVED_BY_ORGANIZER', archivedBy: actorId, archivedByRole: actor.role } });
+      }
+
+      const removedAt = new Date();
+      let name = view ? view.name : 'Manual';
+      if (list) {
+        name = (await listNames(eid)).get(String(list._id)) ?? list.name;
+        await InviteeSet.updateOne({ _id: list._id }, { $set: { removedAt, removedBy: actorId, memberIds: [] } });
+      }
+      // another list whose own guests have all just gone is closed too
+      const gone = new Set([...erase, ...setAsideIds].map(String));
+      for (const ownerId of new Set(affected.filter((g) => gone.has(String(g._id)) && g.inviteeSetId && String(g.inviteeSetId) !== String(list?._id)).map((g) => String(g.inviteeSetId)))) {
+        await inviteeSetService.afterGuestRemoved(ownerId, actor.userId);
+      }
+      const guestsRemoved = erase.length + setAsideIds.length;
+      return { id: list ? String(list._id) : setId, name, removedAt, guestsRemoved, guestsKept: affected.length - guestsRemoved, removedFromSession, session: session?.name ?? null };
     });
   },
 
@@ -317,7 +445,7 @@ export const inviteeSetService = {
     const list: any = await InviteeSet.findOne({ _id: inviteeSetId, removedAt: null });
     if (!list) return;
     if (typeof list.importedCount === 'number' && list.importedCount > 0) list.importedCount -= 1;
-    const active = await Invitee.countDocuments({ eventId: list.eventId, inviteeSetId: list._id });
+    const active = await Invitee.countDocuments({ eventId: list.eventId, ...listFilter(list) });
     if (active > 0) { await list.save(); return; }
     const kept = await Invitee.countDocuments({ eventId: list.eventId, inviteeSetId: list._id }).setOptions({ includeArchived: true } as any);
     if (kept === 0) { await InviteeSet.deleteOne({ _id: list._id }); return; }
@@ -326,21 +454,34 @@ export const inviteeSetService = {
     await list.save();
   },
 
-  /** Renames an uploaded list (the name shown under Uploaded lists). A Locked list keeps its name: it is a record of what was sent. */
+  /** Renames any list. Guests added by hand, or a session without a list of its own, become a list of their own with that name. */
   async renameList(actor: Actor, eventId: string, setId: string, name: string) {
     const event = await manageableEvent(actor, eventId);
-    if (event.status === EventStatus.COMPLETED || event.status === EventStatus.CANCELLED || eventHasEnded(event)) throw fail(409, 'This event is over or closed, so its invitee lists cannot be changed.', 'EVENT_CLOSED');
+    if (event.status === EventStatus.CANCELLED) throw fail(409, 'This event is cancelled, so its invitee lists cannot be changed.', 'EVENT_CLOSED');
     const clean = String(name ?? '').trim().slice(0, 200);
     if (!clean) throw fail(400, 'Give the list a name.');
-    if (!mongoose.Types.ObjectId.isValid(setId)) throw fail(400, 'Invalid list id');
-    const list: any = await InviteeSet.findOne({ _id: setId, eventId, removedAt: null });
-    if (!list) throw fail(404, 'List not found');
-    const members = await Invitee.find({ eventId, inviteeSetId: list._id }).select('invitationStatus rsvpStatus qrTokenHash inviteeSetId');
-    if (lockedSetKeys(members, await loadActivity(list.eventId, members)).size > 0) throw fail(409, 'This list is locked: invitations were sent from it, so it is kept as it is.', 'SET_LOCKED');
-    list.name = clean;
-    list.renamed = true;
-    await list.save();
-    return { id: String(list._id), name: list.name };
+    const target = parseListId(setId);
+    return withEventLock(eventId, async () => {
+      if (target.kind === 'list') {
+        const list: any = await InviteeSet.findOne({ _id: target.id, eventId, removedAt: null });
+        if (!list) throw fail(404, 'List not found');
+        list.name = clean;
+        list.renamed = true;
+        await list.save();
+        return { id: String(list._id), name: list.name };
+      }
+      const view: any = target.kind === 'session' ? await ownSession(eventId, target.id) : null;
+      const guests = await Invitee.find({ eventId, ...(view ? inviteesAllowedFilter(view) : { inviteeSetId: null }) }).select('_id');
+      if (guests.length === 0) throw fail(404, 'List not found');
+      const ids = guests.map((g) => g._id);
+      const list = await InviteeSet.create({
+        eventId: new mongoose.Types.ObjectId(eventId), sessionId: view ? view._id : null, name: clean, renamed: true, mode: 'APPEND',
+        createdBy: mongoose.Types.ObjectId.isValid(actor.userId) ? new mongoose.Types.ObjectId(actor.userId) : undefined, createdByRole: actor.role,
+        importedCount: ids.length, memberIds: view ? ids : []
+      });
+      if (!view) await Invitee.updateMany({ _id: { $in: ids } }, { $set: { inviteeSetId: list._id } });
+      return { id: String(list._id), name: clean };
+    });
   },
 
   /** The guests currently in one list, with each guest's delivery state. No tokens, no credentials. */
@@ -357,10 +498,10 @@ export const inviteeSetService = {
       if (!sess) throw fail(404, 'List not found');
       Object.assign(filter, inviteesAllowedFilter(sess as any));
     } else if (setId !== ALL_SETS) {
-      filter.inviteeSetId = setId === LEGACY_SET ? null : new mongoose.Types.ObjectId(setId);
-      const own: any = setId === LEGACY_SET ? null : await InviteeSet.findOne({ _id: setId, eventId: eid }).select('sessionId').lean();
+      const own: any = setId === LEGACY_SET ? null : await InviteeSet.findOne({ _id: setId, eventId: eid }).select('sessionId memberIds').lean();
       const bound = own?.sessionId ? await Session.findOne({ _id: own.sessionId, eventId: eid }) : null;
-      if (bound) filter.$and = [inviteesAllowedFilter(bound as any)];
+      if (own) filter.$and = [listFilter(own), ...(bound ? [inviteesAllowedFilter(bound as any)] : [])];
+      else filter.inviteeSetId = setId === LEGACY_SET ? null : new mongoose.Types.ObjectId(setId);
     }
     const term = q.trim().slice(0, 100);
     if (term) {

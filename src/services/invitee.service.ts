@@ -15,7 +15,7 @@ import { InvitationStatus, RsvpStatus } from '../models/Invitee';
 import { whatsappService } from './whatsapp.service';
 import { CheckIn } from '../models/CheckIn';
 import { InviteeSet, ImportMode } from '../models/InviteeSet';
-import { lockedSetKeys, setKeyOf, loadActivity, neverAttempted, deliveryStateOf, withEventLock, inviteeSetService } from './inviteeSet.service';
+import { lockedSetKeys, setKeyOf, loadActivity, neverAttempted, deliveryStateOf, withEventLock, inviteeSetService, listFilter, listHolds } from './inviteeSet.service';
 import { auditLogService } from './auditLog.service';
 import { CredentialEvent } from '../models/CredentialEvent';
 import { GUEST_COUNT_HEADER, MAX_GUESTS_PER_PASS, guestLimit, isGuestCountHeader, parseGuestCount } from '../utils/guestCount';
@@ -63,6 +63,10 @@ function withCredential<T>(invitees: T[], event: any): T[] {
 
 export const inviteeService = {
   async createInvitee(eventId: string, organizerId: string, data: Partial<IInvitee>, role?: string): Promise<IInvitee> {
+    return withEventLock(eventId, () => inviteeService.createInviteeNow(eventId, organizerId, data, role));
+  },
+
+  async createInviteeNow(eventId: string, organizerId: string, data: Partial<IInvitee>, role?: string): Promise<IInvitee> {
     const event = await findManageableEvent(eventId, organizerId, role);
     if (!event) {
       throw new Error('EVENT_NOT_FOUND');
@@ -124,9 +128,14 @@ export const inviteeService = {
     const filter: any = {};
     if (options.rsvpStatus) filter.rsvpStatus = options.rsvpStatus;
     if (options.invitationStatus) filter.invitationStatus = options.invitationStatus;
-    if (options.inviteeSet === 'MANUAL') filter.inviteeSetId = null;
-    else if (options.inviteeSet) filter.inviteeSetId = new mongoose.Types.ObjectId(options.inviteeSet);
     const andConditions: any[] = [];
+    if (options.inviteeSet === 'MANUAL') filter.inviteeSetId = null;
+    else if (options.inviteeSet) {
+      // everyone in the list, also those whose record an earlier list holds
+      const listId = new mongoose.Types.ObjectId(options.inviteeSet);
+      const list: any = await InviteeSet.findOne({ _id: listId, eventId }).select('memberIds').lean();
+      andConditions.push(listFilter({ _id: listId, memberIds: list?.memberIds }));
+    }
     if (options.sessionAccessId) {
       andConditions.push({
         $or: [
@@ -233,6 +242,11 @@ export const inviteeService = {
   },
 
   async updateInvitee(inviteeId: string, organizerId: string, input: Partial<IInvitee>): Promise<IInvitee> {
+    const guest = await inviteeService.getInviteeById(inviteeId, organizerId);
+    return withEventLock(String(guest.eventId), () => inviteeService.updateInviteeNow(inviteeId, organizerId, input));
+  },
+
+  async updateInviteeNow(inviteeId: string, organizerId: string, input: Partial<IInvitee>): Promise<IInvitee> {
     // The food choice belongs to the guest (invitation page): an organizer's edit cannot set or change it
     const data: any = pickGuestDetails(input, ['rsvpStatus']);
     const invitee = await this.getInviteeById(inviteeId, organizerId); // Ensures ownership
@@ -269,6 +283,11 @@ export const inviteeService = {
   },
 
   async updateSessionAccess(inviteeId: string, organizerId: string, sessionAccess: { sessionId: string; allowed: boolean }[]): Promise<IInvitee> {
+    const guest = await inviteeService.getInviteeById(inviteeId, organizerId);
+    return withEventLock(String(guest.eventId), () => inviteeService.updateSessionAccessNow(inviteeId, organizerId, sessionAccess));
+  },
+
+  async updateSessionAccessNow(inviteeId: string, organizerId: string, sessionAccess: { sessionId: string; allowed: boolean }[]): Promise<IInvitee> {
     const invitee = await this.getInviteeById(inviteeId, organizerId);
     await this.assertGuestEventOpen(invitee);
     const eventId = invitee.eventId.toString();
@@ -300,6 +319,10 @@ export const inviteeService = {
   },
 
   async bulkUpdateSessionAccess(eventId: string, organizerId: string, inviteeIds: string[], sessionAccess: { sessionId: string; allowed: boolean }[]) {
+    return withEventLock(eventId, () => inviteeService.bulkUpdateSessionAccessNow(eventId, organizerId, inviteeIds, sessionAccess));
+  },
+
+  async bulkUpdateSessionAccessNow(eventId: string, organizerId: string, inviteeIds: string[], sessionAccess: { sessionId: string; allowed: boolean }[]) {
     const event = await findManageableEvent(eventId, organizerId);
     if (!event) {
       throw new Error('EVENT_NOT_FOUND');
@@ -400,6 +423,11 @@ export const inviteeService = {
   },
 
   async deleteInvitee(inviteeId: string, organizerId: string, actorRole = 'ORGANIZER'): Promise<IInvitee & { removedWithHistory?: boolean }> {
+    const guest = await inviteeService.getInviteeById(inviteeId, organizerId);
+    return withEventLock(String(guest.eventId), () => inviteeService.deleteInviteeNow(inviteeId, organizerId, actorRole));
+  },
+
+  async deleteInviteeNow(inviteeId: string, organizerId: string, actorRole = 'ORGANIZER'): Promise<IInvitee & { removedWithHistory?: boolean }> {
     const invitee = await this.getInviteeById(inviteeId, organizerId);
     await this.assertGuestEventOpen(invitee);
 
@@ -633,6 +661,9 @@ export const inviteeService = {
     const seenEmails = new Set<string>();
     const seenMobiles = new Set<string>();
     const toInsert: any[] = [];
+    // A session's list holds everyone in its file, also people the event already had (they are not copied, the list shares them)
+    const sessionOwnLists: any[] = targetSession ? await InviteeSet.find({ eventId, sessionId: targetSession._id, removedAt: null }).lean() : [];
+    const shared: mongoose.Types.ObjectId[] = [];
 
     for (let i = 0; i < dataRows.length; i++) {
       const row = dataRows[i];
@@ -696,6 +727,7 @@ export const inviteeService = {
 
       if (existing) {
         matchedIds.add(String(existing._id));
+        if (targetSession && !sessionOwnLists.some((l) => listHolds(l, existing))) shared.push(existing._id as mongoose.Types.ObjectId);
         if (hasHistory(existing) || inLockedSet(existing)) results.alreadyInvited++;
         const access = new Map<string, boolean>((existing.sessionAccess || []).map((sa) => [String(sa.sessionId), sa.allowed]));
         const hadImplicitAll = access.size === 0;
@@ -764,9 +796,10 @@ export const inviteeService = {
     const baseName = (options.fileName || 'Uploaded list').slice(0, 190);
     if (dryRun) {
       results.imported = toInsert.length;
-      results.setsToCreate = Math.ceil(toInsert.length / IMPORT_SET_SIZE);
-    } else if (toInsert.length > 0) {
-      const parts = Math.ceil(toInsert.length / IMPORT_SET_SIZE);
+      results.setsToCreate = Math.ceil((toInsert.length + shared.length) / IMPORT_SET_SIZE);
+    } else if (toInsert.length + shared.length > 0) {
+      const entries: any[] = [...toInsert, ...shared.map((sharedId) => ({ sharedId }))];
+      const parts = Math.ceil(entries.length / IMPORT_SET_SIZE);
       const takeBack = async () => {
         if (!newSetIds.length) return;
         await Invitee.deleteMany({ inviteeSetId: { $in: newSetIds }, invitationStatus: InvitationStatus.PENDING, rsvpStatus: RsvpStatus.PENDING }).setOptions({ includeArchived: true } as any);
@@ -774,7 +807,8 @@ export const inviteeService = {
       };
       try {
         for (let part = 0; part < parts; part++) {
-          const chunk = toInsert.slice(part * IMPORT_SET_SIZE, (part + 1) * IMPORT_SET_SIZE);
+          const chunk = entries.slice(part * IMPORT_SET_SIZE, (part + 1) * IMPORT_SET_SIZE);
+          const rows = chunk.filter((e) => !e.sharedId);
           const created = await InviteeSet.create({
             eventId: new mongoose.Types.ObjectId(eventId),
             sessionId: targetSession ? targetSession._id : null,
@@ -782,11 +816,12 @@ export const inviteeService = {
             mode,
             createdBy: new mongoose.Types.ObjectId(organizerId),
             createdByRole: options.role,
-            importedCount: chunk.length
+            importedCount: chunk.length,
+            memberIds: chunk.filter((e) => e.sharedId).map((e) => e.sharedId)
           });
           newSetIds.push(created._id as mongoose.Types.ObjectId);
-          chunk.forEach((row) => { row.inviteeSetId = created._id as mongoose.Types.ObjectId; });
-          await inviteeRepository.insertMany(chunk);
+          rows.forEach((row) => { row.inviteeSetId = created._id as mongoose.Types.ObjectId; });
+          if (rows.length) await inviteeRepository.insertMany(rows);
         }
       } catch (err) {
         await takeBack();
@@ -867,7 +902,7 @@ export const inviteeService = {
       (results as any).preview = {
         totalRows: results.totalRows, validNew: results.imported, duplicateRows: results.duplicateCount, matchedExistingGuests: matchedIds.size, alreadyInvited: results.alreadyInvited,
         existingActive: existingInvitees.length, lockedGuestsKept: lockedKept, lockedInvitedKept, lockedNotInvitedKept: lockedKept - lockedInvitedKept, failedKept: results.failedKept, unknownKept: results.unknownKept,
-        wouldSetAside: results.archived, preservedSets: results.preservedSets, rejectedRows: results.rejected, errors: results.errors.slice(0, 20)
+        wouldSetAside: results.archived, removedFromSession: results.removed - results.archived, preservedSets: results.preservedSets, rejectedRows: results.rejected, errors: results.errors.slice(0, 20)
       };
       return results;
     }
