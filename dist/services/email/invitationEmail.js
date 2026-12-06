@@ -97,7 +97,7 @@ function buildInvitationEmail(input) {
         contact ? row('call', `<a href="tel:${e(contact.replace(/[^+\d]/g, ''))}" style="color:${INK};text-decoration:none;">${contact}</a>`, 'For any questions') : '',
     ].join('');
     const panelFoot = rsvpBy
-        ? `Please reply by: ${b(e(longDate(rsvpBy)))}`
+        ? `Please reply by: ${b(e(`${longDate(rsvpBy)}, ${time(rsvpBy)}`))}`
         : 'This invitation is personal to you';
     // ---- the entry pass ----
     const passLine = !showQr
@@ -215,7 +215,7 @@ function buildInvitationEmail(input) {
         <!-- footer -->
         <tr><td class="pad" style="padding:24px 24px 32px 24px;">
           <p style="margin:0;padding-top:16px;border-top:1px solid ${LINE};font-family:${FONT};font-size:12px;line-height:1.6;color:${SOFT};">
-            ${host ? `Organized by <strong>${host}</strong>` : 'Organized via <strong>LGPSM Platform</strong>'}. This invitation is personal to you.
+            ${host ? `Organized by <strong>${host}</strong>` : 'Organized via <strong>EventQRapp</strong>'}. This invitation is personal to you.
  ${showButton ? 'If the button does not work, open this link' : 'Your invitation page'}: <a href="${link}" target="_blank" style="color:${BLUE};word-break:break-all;">${link}</a>
           </p>
         </td></tr>

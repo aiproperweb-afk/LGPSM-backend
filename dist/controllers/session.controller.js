@@ -89,6 +89,18 @@ exports.sessionController = {
             }
         }
     },
+    async deletionImpact(req, res, next) {
+        try {
+            const impact = await session_service_1.sessionService.deletionImpact(req.params.sessionId, req.user.userId);
+            res.status(200).json({ success: true, data: impact });
+        }
+        catch (error) {
+            if (error.message === 'SESSION_NOT_FOUND')
+                res.status(404).json({ error: 'Not Found', message: 'Session not found or inaccessible', details: [] });
+            else
+                next(error);
+        }
+    },
     async deleteSession(req, res, next) {
         try {
             const organizerId = req.user.userId;

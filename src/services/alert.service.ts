@@ -54,7 +54,7 @@ export const alertService = {
         admins
           .filter((a) => a.email)
           .map((a) =>
-            sendEmail(a.email, `LGPSM: ${content.title}`, `<p>${escapeHtml(content.message)}</p><p style="color:#828282;font-size:12px">You can change these alerts in Settings &gt; Notifications Settings.</p>`)
+            sendEmail(a.email, `EventQRapp: ${content.title}`, `<p>${escapeHtml(content.message)}</p><p style="color:#828282;font-size:12px">You can change these alerts in Settings &gt; Notifications Settings.</p>`)
               .catch((err: Error) => console.error('Admin alert email failed:', err.message))
           )
       );

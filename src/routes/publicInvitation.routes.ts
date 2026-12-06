@@ -2,11 +2,12 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { publicInvitationController } from '../controllers/publicInvitation.controller';
 import { submitRsvpSchema, submitFoodSchema } from '../validators/publicInvitation.validator';
 import { ZodSchema } from 'zod';
-import { publicInvitationLimiter } from '../middlewares/rateLimiter';
+import { publicInvitationLimiter, publicInvitationMissLimiter } from '../middlewares/rateLimiter';
 
 const router = Router();
 
 router.use(publicInvitationLimiter);
+router.use(publicInvitationMissLimiter);
 // These answers are one guest's details behind a secret link: no browser or proxy may keep a copy
 router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 

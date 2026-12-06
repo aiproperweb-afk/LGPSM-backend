@@ -268,7 +268,7 @@ describe('invitation email footer', () => {
     }
     // no organizer details: the platform line
     const plain = buildFormalInvitationEmailHTML(base);
-    expect(plain).toContain('Organized via <strong>LGPSM Platform</strong>');
+    expect(plain).toContain('Organized via <strong>EventQRapp</strong>');
   });
 });
 

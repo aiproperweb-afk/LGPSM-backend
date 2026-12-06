@@ -101,6 +101,7 @@ describe('the invitation email', () => {
   it('a reminder says so, and the RSVP date is asked for in the invitation only', () => {
     const invite = buildInvitationEmail({ ...base, rsvpBy: '2026-11-15T12:00:00Z' });
     expect(invite).toContain('Please reply by:');
+    expect(invite).toMatch(/Please reply by: <[^>]+>[^<]*, \d{1,2}:\d{2} (AM|PM)/);
     expect(invite).toContain('View invitation &amp; reply');
     const reminder = buildInvitationEmail({ ...base, rsvpBy: '2026-11-15T12:00:00Z', isReminder: true });
     expect(reminder).toContain('friendly reminder');
@@ -116,7 +117,7 @@ describe('the invitation email', () => {
     expect(html).toContain('>Online<');
     expect(html).not.toContain('cid:lgpsm-icon-call');
     expect(html).toContain('simply reply to this email');
-    expect(html).toContain('Organized via <strong>LGPSM Platform</strong>');
+    expect(html).toContain('Organized via <strong>EventQRapp</strong>');
     expect(whenSentence('2026-11-21T13:30:00Z', '2026-11-23T16:30:00Z')?.full).toBe('from Sat, 21 Nov 2026, 7:00 PM to Mon, 23 Nov 2026, 10:00 PM');
   });
 });

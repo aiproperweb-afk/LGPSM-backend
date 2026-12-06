@@ -140,7 +140,7 @@ describe('a forgotten password with a shared email', () => {
     const staff = (await addStaff(orgA, { email: SHARED })).body.data;
     expect((await request(app).post('/api/auth/forgot-password').send({ email: SHARED })).status).toBe(200);
     await settle();
-    const mail = mails().filter((m) => m.to === SHARED && /Reset your LGPSM password/.test(m.subject));
+    const mail = mails().filter((m) => m.to === SHARED && /Reset your EventQRapp password/.test(m.subject));
     expect(mail.length).toBeGreaterThanOrEqual(1);
     const links = mail.flatMap((m) => linksIn(m.html));
     expect(links.length).toBe(2); // one for each account, not just whichever was created first

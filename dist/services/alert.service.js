@@ -49,7 +49,7 @@ exports.alertService = {
                 return;
             void Promise.all(admins
                 .filter((a) => a.email)
-                .map((a) => (0, email_provider_1.sendEmail)(a.email, `LGPSM: ${content.title}`, `<p>${(0, html_1.escapeHtml)(content.message)}</p><p style="color:#828282;font-size:12px">You can change these alerts in Settings &gt; Notifications Settings.</p>`)
+                .map((a) => (0, email_provider_1.sendEmail)(a.email, `EventQRapp: ${content.title}`, `<p>${(0, html_1.escapeHtml)(content.message)}</p><p style="color:#828282;font-size:12px">You can change these alerts in Settings &gt; Notifications Settings.</p>`)
                 .catch((err) => console.error('Admin alert email failed:', err.message))));
         });
     },

@@ -58,7 +58,7 @@ exports.reportService = {
         // Get all matching event IDs
         const events = await Event_1.Event.find(eventQuery, '_id');
         const eventIds = events.map(e => e._id);
-        const totalInvitees = await Invitee_1.Invitee.countDocuments({ eventId: { $in: eventIds } });
+        const totalInvitees = await Invitee_1.Invitee.countDocuments({ eventId: { $in: eventIds }, ...(0, sessionAccess_1.inSomeSessionFilter)() });
         const totalCheckIns = await CheckIn_1.CheckIn.countDocuments({ eventId: { $in: eventIds } });
         const rsvpStats = await Invitee_1.Invitee.aggregate([
             { $match: { eventId: { $in: eventIds } } },
@@ -91,7 +91,7 @@ exports.reportService = {
         if (!event)
             throw new Error('EVENT_NOT_FOUND');
         const eventObjId = new mongoose_1.default.Types.ObjectId(eventId);
-        const totalInvitees = await Invitee_1.Invitee.countDocuments({ eventId: eventObjId });
+        const totalInvitees = await Invitee_1.Invitee.countDocuments({ eventId: eventObjId, ...(0, sessionAccess_1.inSomeSessionFilter)() });
         const totalCheckIns = await CheckIn_1.CheckIn.countDocuments({ eventId: eventObjId });
         // RSVP breakdown
         const rsvpStats = await Invitee_1.Invitee.aggregate([
@@ -212,7 +212,16 @@ exports.reportService = {
         const settings = await PlatformSettings_1.PlatformSettings.findOne({ key: 'global' }).lean();
         const currency = currency_1.PLATFORM_CURRENCY; // one platform currency; the stored setting is not consulted for it
         const { channelEarnings, pricingModelOf } = await Promise.resolve().then(() => __importStar(require('./billing.service')));
-        const rows = await Promise.all(events.map(async (e) => {
+        // when each event was last paid for online (the date the Earnings table shows)
+        const { Order, OrderStatus } = await Promise.resolve().then(() => __importStar(require('../models/Order')));
+        const paidRows = events.length
+            ? await Order.aggregate([
+                { $match: { eventId: { $in: events.map((e) => e._id) }, kind: 'EVENT_BILL', status: OrderStatus.PAID } },
+                { $group: { _id: '$eventId', at: { $max: '$updatedAt' } } }
+            ])
+            : [];
+        const lastPaid = new Map(paidRows.map((r) => [String(r._id), r.at]));
+        const rowsRaw = await Promise.all(events.map(async (e) => {
             const org0 = e.organizerId || {};
             if ((await pricingModelOf({ ...e, organizerId: org0._id })) === 'CHANNEL') {
                 const used = await channelEarnings({ ...e, organizerId: org0._id });
@@ -245,6 +254,7 @@ exports.reportService = {
                 amount: rate === null ? null : Math.round(invites * rate * 100) / 100
             };
         }));
+        const rows = rowsRaw.map((r) => ({ ...r, lastPaidAt: lastPaid.get(r.eventId) || null }));
         return {
             currency,
             currentRate: settings?.pricing?.ratePerInvitee ?? null,

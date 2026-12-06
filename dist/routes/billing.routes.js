@@ -57,7 +57,7 @@ const purposeOf = (b) => (b.purpose === 'CARDS' || !b.channel ? 'CARDS' : b.chan
 router.post('/billing/quote', authenticate_1.authenticate, (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), (0, userRateLimit_1.perUserLimit)('billing-quote', { windowMs: 60_000, max: 60 }), async (req, res) => {
     const parsed = payBody.safeParse(req.body);
     if (!parsed.success)
-        return res.status(400).json({ success: false, message: 'A valid eventId is required.' });
+        return res.status(400).json({ success: false, message: parsed.error.issues.some((i) => i.path[0] === 'channel') ? 'The invitation channel must be EMAIL, WHATSAPP or BOTH.' : 'A valid eventId is required.' });
     try {
         const user = req.user;
         return res.json({ success: true, data: await billing_service_1.billingService.quote(user.role === User_1.Role.ADMIN ? null : user.userId, parsed.data.eventId, parsed.data.inviteeIds || [], purposeOf(parsed.data)) });
@@ -94,7 +94,7 @@ router.post('/billing/settle', authenticate_1.authenticate, (0, authorizeRoles_1
 router.post('/billing/pay', organizerOnly, (0, userRateLimit_1.perUserLimit)('billing-pay', { windowMs: 60_000, max: 10, message: 'Too many payment attempts. Please wait a minute and try again.' }), (0, userRateLimit_1.dedupeWindow)('billing-pay', 3_000), async (req, res) => {
     const parsed = payBody.safeParse(req.body);
     if (!parsed.success)
-        return res.status(400).json({ success: false, message: 'A valid eventId is required.' });
+        return res.status(400).json({ success: false, message: parsed.error.issues.some((i) => i.path[0] === 'channel') ? 'The invitation channel must be EMAIL, WHATSAPP or BOTH.' : 'A valid eventId is required.' });
     try {
         return res.status(201).json({ success: true, data: await billing_service_1.billingService.createBillOrder(req.user.userId, parsed.data.eventId, parsed.data.inviteeIds, purposeOf(parsed.data)) });
     }

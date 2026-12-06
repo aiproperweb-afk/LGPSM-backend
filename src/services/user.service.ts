@@ -32,7 +32,7 @@ async function sendCredentialsEmail(email: string, fullName: string, role: strin
   const label = role === Role.ORGANIZER ? 'organizer' : role === Role.ADMIN ? 'admin' : 'staff';
   const html = `
     <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px 24px;border:1px solid #e5e7eb;border-radius:8px">
-      <h2 style="color:#111827;margin-top:0">Your LGPSM ${label} account is ready</h2>
+      <h2 style="color:#111827;margin-top:0">Your EventQRapp ${label} account is ready</h2>
       <p style="color:#374151">Hello ${escapeHtml(fullName)},</p>
       <p style="color:#374151">Use these details to sign in:</p>
       <table style="margin:16px 0;color:#374151">
@@ -41,7 +41,7 @@ async function sendCredentialsEmail(email: string, fullName: string, role: strin
       </table>
       <p style="color:#6b7280;font-size:13px">For your security, change this password after your first sign in (Profile &gt; Change Password).</p>
     </div>`;
-  await sendEmail(email, `Your LGPSM ${label} account`, html);
+  await sendEmail(email, `Your EventQRapp ${label} account`, html);
 }
 
 export interface Actor {
@@ -131,6 +131,8 @@ async function reactivateStaff(existing: any, data: any, ownerId: string) {
     isActive: true,
     createdBy: new mongoose.Types.ObjectId(ownerId)
   } as any);
+  // Adding the person again starts them fresh: whatever they were assigned to before does not come back with the account
+  await SystemUserAssignment.deleteMany({ userId: existing._id });
   if (generatedPassword) {
     try { await sendCredentialsEmail(data.email, data.fullName, data.role, generatedPassword); } catch (e: any) { console.error('Credentials email failed:', e?.message); }
   }
@@ -152,6 +154,17 @@ async function profileWithAvatarUrl(user: IUser): Promise<Record<string, any>> {
 
 /** The profile as its owner sees it, with whether their mobile number can be verified on this server */
 const ownProfile = async (user: IUser) => ({ ...(await profileWithAvatarUrl(user)), phoneVerificationAvailable: smsService.isConfigured(), verificationPending: verificationPending(user as any) });
+
+// Tells a person their account is active again; the app shows it as a pop-up with the date and time when they next sign in
+async function notifyReactivated(userId: unknown) {
+  await (await import('./alert.service')).alertService.notifyUser(userId, {
+    type: 'ACCOUNT_REACTIVATED',
+    title: 'Your account is active again',
+    message: 'Your account has been turned back on. You can use EventQRapp as before.',
+    entityType: 'User',
+    entityId: userId as any
+  });
+}
 
 export const userService = {
   async getProfile(userId: string) {
@@ -284,6 +297,7 @@ export const userService = {
         // A person the organizer removed earlier can be added again: the removed account comes back (with the new details), so an organizer
         // can add, assign and remove the same person as often as needed.
         const back = await reactivateStaff(inactiveStaff, data, ownerId);
+        await notifyReactivated(inactiveStaff._id);
         await auditStateChange(actor, inactiveStaff, true, 'RE_ADD');
         return back;
       }
@@ -408,6 +422,8 @@ export const userService = {
       throw { statusCode: 404, message: 'User not found' };
     }
     await tokenRepository.revokeAllForUser(userId);
+    // A removed staff member keeps no access: their event and session assignments go with them
+    if (target.role === Role.SYSTEM_USER) await SystemUserAssignment.deleteMany({ userId: target._id });
     if ((target as any).isActive !== false) await auditStateChange(actor, target, false, 'DELETE');
     if (target.role === Role.ORGANIZER && actor.role === Role.ADMIN) {
       const { alertService } = await import('./alert.service');
@@ -489,6 +505,8 @@ export const userService = {
     if (updatePayload.isActive !== undefined && (target as any).isActive !== updatePayload.isActive) {
       await auditStateChange(actor, target, updatePayload.isActive, 'PATCH');
     }
+    // any account switched back on (by an administrator, from the web or the API): a separate notice, shown as a pop-up at the next sign-in
+    if (updatePayload.isActive === true && (target as any).isActive === false) await notifyReactivated(userId);
     // an administrator changed an organizer's account: the organizer is told what kind of change it was
     if (actor.role === Role.ADMIN && target.role === Role.ORGANIZER && String(actor.userId) !== String(userId)) {
       const changed = [
@@ -497,7 +515,6 @@ export const userService = {
         data.phone !== undefined ? 'phone number' : null,
         data.profile ? 'organisation details' : null,
         data.password ? 'password' : null,
-        updatePayload.isActive === true && (target as any).isActive === false ? 'access (your account was reactivated)' : null
       ].filter(Boolean) as string[];
       if (changed.length > 0) {
         await (await import('./alert.service')).alertService.notifyUser(userId, {

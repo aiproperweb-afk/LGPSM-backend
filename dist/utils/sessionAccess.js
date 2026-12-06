@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.inSomeSessionFilter = void 0;
 exports.accessSessionIdFor = accessSessionIdFor;
 exports.inviteeAllowedInSession = inviteeAllowedInSession;
 exports.mergeSessionAccess = mergeSessionAccess;
@@ -48,3 +49,9 @@ function inviteesAllowedFilter(session) {
         ]
     };
 }
+// MongoDB filter for guests who can still attend something: no written rules (allowed everywhere) or at least one rule switched on.
+// A guest whose only session was deleted keeps a switched-off rule and is in no session, so the event totals leave them out.
+const inSomeSessionFilter = () => ({
+    $or: [{ 'sessionAccess.0': { $exists: false } }, { sessionAccess: { $elemMatch: { allowed: { $ne: false } } } }],
+});
+exports.inSomeSessionFilter = inSomeSessionFilter;

@@ -5,6 +5,7 @@ const cancellationNotice_service_1 = require("../services/cancellationNotice.ser
 const event_service_1 = require("../services/event.service");
 const Event_1 = require("../models/Event");
 const User_1 = require("../models/User");
+const Invitee_1 = require("../models/Invitee");
 const query_1 = require("../utils/query");
 exports.eventController = {
     async createEvent(req, res, next) {
@@ -189,7 +190,9 @@ exports.eventController = {
     async getCancellationPreview(req, res, next) {
         try {
             const event = await event_service_1.eventService.findForNotices(req.params.eventId, req.user);
-            res.status(200).json({ success: true, data: await cancellationNotice_service_1.cancellationNoticeService.preview(event._id) });
+            // cards already downloaded cost money too, even when no invitation was sent: the organizer is told before cancelling
+            const cardsDownloaded = await Invitee_1.Invitee.countDocuments({ eventId: event._id, cardDownloadedAt: { $ne: null } }).setOptions({ includeArchived: true });
+            res.status(200).json({ success: true, data: { ...(await cancellationNotice_service_1.cancellationNoticeService.preview(event._id)), cardsDownloaded } });
         }
         catch (error) {
             sendNoticeError(res, next, error);

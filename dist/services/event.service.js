@@ -39,6 +39,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.eventService = exports.EventService = void 0;
 exports.normalizeLocation = normalizeLocation;
 exports.purgeOperationalData = purgeOperationalData;
+const sessionAccess_1 = require("../utils/sessionAccess");
 const Invoice_1 = require("../models/Invoice");
 const mediaStorage_1 = require("./mediaStorage");
 const systemUserAssignment_service_1 = require("./systemUserAssignment.service");
@@ -302,7 +303,7 @@ class EventService {
             throw new Error('EVENT_NOT_FOUND');
         const [sessions, invitees, assignments] = await Promise.all([
             Session_1.Session.countDocuments({ eventId }),
-            Invitee_1.Invitee.countDocuments({ eventId }),
+            Invitee_1.Invitee.countDocuments({ eventId, ...(0, sessionAccess_1.inSomeSessionFilter)() }),
             (0, systemUserAssignment_service_1.activeAssignmentsOf)(eventId).then((rows) => rows.length),
         ]);
         return { sessions, invitees, assignments };

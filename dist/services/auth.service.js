@@ -76,7 +76,7 @@ async function sendVerificationEmail(email, fullName, otp) {
       <h2 style="color:#111827;margin-top:0">Verify your email address</h2>
       <p style="color:#374151">Hello ${(0, html_1.escapeHtml)(fullName)},</p>
       <p style="color:#374151">
-        Enter the following 6-digit code to verify your LGPSM organizer account.
+        Enter the following 6-digit code to verify your EventQRapp organizer account.
         The code expires in <strong>${EmailVerification_1.OTP_EXPIRY_MINUTES} minutes</strong>.
       </p>
       <div style="text-align:center;margin:28px 0">
@@ -89,7 +89,7 @@ async function sendVerificationEmail(email, fullName, otp) {
       </p>
     </div>`;
     // sendEmail throws on SMTP failure — callers must handle it
-    await (0, email_provider_1.sendEmail)(email, 'Verify your LGPSM organizer account', html);
+    await (0, email_provider_1.sendEmail)(email, 'Verify your EventQRapp organizer account', html);
 }
 // ─── Service ──────────────────────────────────────────────────────────────────
 exports.authService = {
@@ -377,6 +377,9 @@ exports.authService = {
             await (0, password_1.verifyPassword)(data.password, UNKNOWN_ACCOUNT_HASH);
         if (!user) {
             // only someone who knows the password hears this: the same email and password open two staff accounts
+            if (authenticated.length > 1 && !data.email && data.phone) {
+                throw { statusCode: 401, message: 'More than one account uses this mobile number with this password, so we cannot tell which one to open. Sign in with your email address instead.' };
+            }
             if (authenticated.length > 1 && authenticated.every((c) => c.role === User_1.Role.SYSTEM_USER)) {
                 throw { statusCode: 401, message: 'You were added as a system user by more than one organizer with the same password, so we cannot tell which account to open. Ask one of them to set a different password for you.' };
             }
@@ -522,7 +525,7 @@ exports.authService = {
             return `<p><a href="${(0, html_1.escapeHtml)(resetUrl)}">Reset password${users.length > 1 ? ` — ${labelOf(user.role)}` : ''}</a></p>`;
         });
         // Not awaited: waiting for the mail server would reveal, by the response time, that this address has an account
-        void (0, email_provider_1.sendEmail)(users[0].email, 'Reset your LGPSM password', `<p>Hello ${(0, html_1.escapeHtml)(users[0].fullName)},</p><p>Use the link below to reset your password. It expires in 15 minutes.</p>${links.join('')}<p>If you did not request this, you can ignore this email.</p>`).catch((err) => console.error('Password reset email could not be sent:', err.message));
+        void (0, email_provider_1.sendEmail)(users[0].email, 'Reset your EventQRapp password', `<p>Hello ${(0, html_1.escapeHtml)(users[0].fullName)},</p><p>Use the link below to reset your password. It expires in 15 minutes.</p>${links.join('')}<p>If you did not request this, you can ignore this email.</p>`).catch((err) => console.error('Password reset email could not be sent:', err.message));
     },
     /**
      * Mobile "Forgot password", step 1. Emails a short code when the address belongs to an active account.
@@ -552,9 +555,9 @@ exports.authService = {
             attempts: 0,
             lastSentAt: now,
         }, { upsert: true, new: true, setDefaultsOnInsert: true });
-        void (0, email_provider_1.sendEmail)(user.email, 'Your LGPSM password reset code', `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px 24px;border:1px solid #e5e7eb;border-radius:8px">
+        void (0, email_provider_1.sendEmail)(user.email, 'Your EventQRapp password reset code', `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px 24px;border:1px solid #e5e7eb;border-radius:8px">
           <h2 style="color:#111827;margin-top:0">Reset your password</h2>
-          <p style="color:#374151">Hello ${(0, html_1.escapeHtml)(user.fullName)}, use this code to reset your LGPSM password. It expires in <strong>${PasswordResetOtp_1.RESET_OTP_EXPIRY_MINUTES} minutes</strong>.</p>
+          <p style="color:#374151">Hello ${(0, html_1.escapeHtml)(user.fullName)}, use this code to reset your EventQRapp password. It expires in <strong>${PasswordResetOtp_1.RESET_OTP_EXPIRY_MINUTES} minutes</strong>.</p>
           <div style="text-align:center;margin:28px 0"><span style="display:inline-block;font-size:36px;font-weight:700;letter-spacing:10px;color:#FF651D;background:#fff7f0;padding:16px 24px;border-radius:8px;border:2px solid #FF651D">${otp}</span></div>
           <p style="color:#6b7280;font-size:13px">If you did not request this, you can ignore this email. Never share this code with anyone.</p>
         </div>`).catch((err) => console.error('Password reset code email could not be sent:', err.message));

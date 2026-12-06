@@ -78,7 +78,20 @@ export const inviteeService = {
     // Check duplicates
     const duplicates = await inviteeRepository.findByEmailOrMobile(eventId, data.email, data.mobile);
     if (duplicates.length > 0) {
-      throw new Error('DUPLICATE_INVITEE');
+      // The same person may be in several sessions: asking for a session they are not in yet adds that session to them (still one guest,
+      // so the event total does not change). The same session again, or an all-sessions guest, is a real duplicate.
+      const asked = (((data as any).sessionAccess as any[]) || []).filter((a) => a && a.allowed !== false).map((a) => String(a.sessionId));
+      const dup: any = duplicates.length === 1 ? duplicates[0] : null;
+      const rules: any[] = dup?.sessionAccess || [];
+      const sameContact = !!dup
+        && (!data.email || !dup.email || String(data.email).trim().toLowerCase() === String(dup.email).trim().toLowerCase())
+        && (!data.mobile || !dup.mobile || mobileIdentity(data.mobile) === mobileIdentity(dup.mobile));
+      const missing = sameContact && rules.length > 0 ? asked.filter((id) => !rules.some((r) => String(r.sessionId) === id && r.allowed !== false)) : [];
+      if (!missing.length) throw new Error('DUPLICATE_INVITEE');
+      const merged = mergeSessionAccess(rules, missing.map((sessionId) => ({ sessionId, allowed: true })), []).map((sa) => ({ sessionId: new mongoose.Types.ObjectId(sa.sessionId), allowed: sa.allowed }));
+      const updated = await inviteeRepository.update(String(dup._id), { sessionAccess: merged } as any);
+      if (!updated) throw new Error('UPDATE_FAILED');
+      return updated;
     }
 
     const companyVal = (data as any).companyName || (data as any).company;

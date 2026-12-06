@@ -164,10 +164,24 @@ export const publicInvitationLimiter = rateLimit({
   handler: logged('publicInvitationLimiter'),
   store: new KvRateLimitStore('publicInvitationLimiter'),
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  // A whole audience can sit behind one venue network or one carrier address, and a page open costs 2 requests (the page and its card)
+  max: 6000,
   message: { success: false, message: 'Too many requests from this network. Please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: skipInTest,
+});
+
+/** Guessing links: only lookups that FAIL (unknown or expired token) are counted here, so real guests are never slowed by it. */
+export const publicInvitationMissLimiter = rateLimit({
+  handler: logged('publicInvitationMissLimiter'),
+  store: new KvRateLimitStore('publicInvitationMissLimiter'),
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: { success: false, message: 'Too many requests from this network. Please try again later.' },
+  standardHeaders: false,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
   skip: skipInTest,
 });
 

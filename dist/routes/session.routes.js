@@ -27,4 +27,5 @@ exports.sessionRoutes = (0, express_1.Router)();
 exports.sessionRoutes.use(authenticate_1.authenticate);
 exports.sessionRoutes.get('/:sessionId', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ADMIN, User_1.Role.ORGANIZER), session_controller_1.sessionController.getSessionById);
 exports.sessionRoutes.patch('/:sessionId', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ADMIN, User_1.Role.ORGANIZER), validate(session_validator_1.updateSessionSchema), (0, auditAction_1.auditAction)({ action: 'SESSION_UPDATE', entityType: 'Session', entityParam: 'sessionId', eventOf: 'Session' }), session_controller_1.sessionController.updateSession);
+exports.sessionRoutes.get('/:sessionId/deletion-impact', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ADMIN, User_1.Role.ORGANIZER), session_controller_1.sessionController.deletionImpact);
 exports.sessionRoutes.delete('/:sessionId', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ADMIN, User_1.Role.ORGANIZER), (0, auditAction_1.auditAction)({ action: 'SESSION_DELETE', entityType: 'Session', entityParam: 'sessionId', eventOf: 'Session', critical: true }), session_controller_1.sessionController.deleteSession);

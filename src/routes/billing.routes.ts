@@ -53,7 +53,7 @@ const purposeOf = (b: { channel?: 'EMAIL' | 'WHATSAPP' | 'BOTH'; purpose?: strin
 // an organizer's own bill; an administrator may look at it too (to ask the organizer to pay), but never pays it
 router.post('/billing/quote', authenticate, authorizeRoles(Role.ORGANIZER, Role.ADMIN), perUserLimit('billing-quote', { windowMs: 60_000, max: 60 }), async (req: Request, res: Response) => {
   const parsed = payBody.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ success: false, message: 'A valid eventId is required.' });
+  if (!parsed.success) return res.status(400).json({ success: false, message: parsed.error.issues.some((i) => i.path[0] === 'channel') ? 'The invitation channel must be EMAIL, WHATSAPP or BOTH.' : 'A valid eventId is required.' });
   try {
     const user = (req as any).user;
     return res.json({ success: true, data: await billingService.quote(user.role === Role.ADMIN ? null : user.userId, parsed.data.eventId, parsed.data.inviteeIds || [], purposeOf(parsed.data)) });
@@ -83,7 +83,7 @@ router.post('/billing/settle', authenticate, authorizeRoles(Role.ADMIN), perUser
 
 router.post('/billing/pay', organizerOnly, perUserLimit('billing-pay', { windowMs: 60_000, max: 10, message: 'Too many payment attempts. Please wait a minute and try again.' }), dedupeWindow('billing-pay', 3_000), async (req: Request, res: Response) => {
   const parsed = payBody.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ success: false, message: 'A valid eventId is required.' });
+  if (!parsed.success) return res.status(400).json({ success: false, message: parsed.error.issues.some((i) => i.path[0] === 'channel') ? 'The invitation channel must be EMAIL, WHATSAPP or BOTH.' : 'A valid eventId is required.' });
   try {
     return res.status(201).json({ success: true, data: await billingService.createBillOrder((req as any).user.userId, parsed.data.eventId, parsed.data.inviteeIds, purposeOf(parsed.data)) });
   } catch (e) { return fail(res, e); }

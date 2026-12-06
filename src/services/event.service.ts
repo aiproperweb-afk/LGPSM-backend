@@ -1,3 +1,4 @@
+import { inSomeSessionFilter } from '../utils/sessionAccess';
 import { Invoice } from '../models/Invoice';
 import { deleteMedia } from './mediaStorage';
 import { activeAssignmentsOf } from './systemUserAssignment.service';
@@ -263,7 +264,7 @@ export class EventService {
     if (!event) throw new Error('EVENT_NOT_FOUND');
     const [sessions, invitees, assignments] = await Promise.all([
       Session.countDocuments({ eventId }),
-      Invitee.countDocuments({ eventId }),
+      Invitee.countDocuments({ eventId, ...inSomeSessionFilter() }),
       activeAssignmentsOf(eventId).then((rows) => rows.length),
     ]);
     return { sessions, invitees, assignments };

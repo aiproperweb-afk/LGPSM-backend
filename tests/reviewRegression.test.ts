@@ -268,6 +268,7 @@ describe('Sessions', () => {
     expect(denied.status).toBe(403);
 
     await CheckIn.deleteMany({ eventId: event._id });
+    await Invitee.updateMany({ eventId: event._id }, { rsvpStatus: 'PENDING' }); // (an answered guest would make the session undeletable)
     const del = await request(app).delete(`/api/v1/sessions/${s2._id}`).set(bearer(organizerToken));
     expect(del.status).toBe(200);
     const dinner = await Session.findById(dinnerId);

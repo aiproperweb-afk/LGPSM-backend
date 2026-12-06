@@ -7,8 +7,8 @@ const query_1 = require("../utils/query");
 // unknown one and from a business-rule denial.
 const QR_REJECTION_RESPONSES = {
     QR_PAYLOAD_REQUIRED: { status: 400, error: 'Bad Request', message: 'Scan or upload a QR pass first' },
-    QR_FORMAT_UNSUPPORTED: { status: 400, error: 'Bad Request', message: 'This QR code is not an LGPSM invitation pass' },
-    QR_URL_UNTRUSTED: { status: 400, error: 'Bad Request', message: 'This QR code links to an address that is not an LGPSM invitation' },
+    QR_FORMAT_UNSUPPORTED: { status: 400, error: 'Bad Request', message: 'This QR code is not an EventQRapp invitation pass' },
+    QR_URL_UNTRUSTED: { status: 400, error: 'Bad Request', message: 'This QR code links to an address that is not an EventQRapp invitation' },
     QR_PREVIEW_SAMPLE: { status: 400, error: 'Bad Request', message: 'This is a sample QR from a card preview. Send the invitation to issue the guest a real pass' },
     QR_TOKEN_SUPERSEDED: { status: 410, error: 'Gone', message: 'This pass was replaced by a newer invitation. Ask the guest for the latest one' },
     INVALID_QR_TOKEN: { status: 404, error: 'Not Found', message: 'No invitation matches this QR pass' },

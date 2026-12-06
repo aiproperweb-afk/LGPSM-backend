@@ -45,7 +45,7 @@ describe('creating a session', () => {
 });
 
 describe('deleting a session', () => {
-  it('leaves a guest who was only in it in no session, not in every session', async () => {
+  it('sets aside a guest who was only in it (never put them in every session); a guest in another session just loses this one', async () => {
     const a = (await newSession('Check In')).body.data._id;
     const b = (await newSession('Catering')).body.data._id;
     const onlyB: any = await Invitee.create({ eventId: ev._id, name: 'Only B', email: 'b@x.com', mobile: '9876543211', sessionAccess: [{ sessionId: b, allowed: true }] });
@@ -54,11 +54,40 @@ describe('deleting a session', () => {
     const del = await request(app).delete(`/api/v1/sessions/${b}`).set(auth(org));
     expect(del.status).toBe(200);
 
-    const o: any = await Invitee.findById(onlyB._id).lean();
-    expect(o.sessionAccess.length).toBeGreaterThan(0);                       // not "allowed everywhere"
-    expect(o.sessionAccess.every((x: any) => x.allowed === false)).toBe(true);
+    expect(await Invitee.findById(onlyB._id)).toBeNull();                    // gone from every list and count...
+    const o: any = await Invitee.findById(onlyB._id).setOptions({ includeArchived: true } as any).lean();
+    expect(o.archivedAt).toBeTruthy();                                       // ...but set aside, not erased
+    expect(o.sessionAccess.every((x: any) => x.allowed !== true || String(x.sessionId) === b)).toBe(true); // never "allowed everywhere"
     const bo: any = await Invitee.findById(both._id).lean();
     expect(bo.sessionAccess.map((x: any) => String(x.sessionId))).toEqual([a]);
+  });
+});
+
+describe('deleting a session after guests were contacted', () => {
+  it.each([
+    ['an invitation was sent', { invitationStatus: 'SENT' }],
+    ['an invitation failed (it may still have arrived)', { invitationStatus: 'FAILED' }],
+    ['the card was downloaded', { cardDownloadedAt: new Date() }],
+    ['the guest answered', { rsvpStatus: 'ACCEPTED' }],
+  ])('is refused, with the guests untouched, when %s', async (_why, extra) => {
+    const a = (await newSession('Check In')).body.data._id;
+    const g: any = await Invitee.create({ eventId: ev._id, name: 'Paid For', email: 'paid@x.com', mobile: '9876543299', sessionAccess: [{ sessionId: a, allowed: true }], ...(extra as object) });
+    const preview = await request(app).get(`/api/v1/sessions/${a}/deletion-impact`).set(auth(org));
+    expect(preview.body.data).toMatchObject({ blocked: true, contacted: 1 });
+    const del = await request(app).delete(`/api/v1/sessions/${a}`).set(auth(org));
+    expect(del.status).toBe(409);
+    expect(del.body.code).toBe('SESSION_HAS_INVITATIONS');
+    expect(await Session.findById(a)).not.toBeNull();
+    expect((await Invitee.findById(g._id).lean() as any).archivedAt ?? null).toBeNull();
+  });
+
+  it('tells beforehand how many guests go with the session and how many only lose it', async () => {
+    const a = (await newSession('Check In')).body.data._id;
+    const b = (await newSession('Catering')).body.data._id;
+    await Invitee.create({ eventId: ev._id, name: 'Only B', email: 'ob@x.com', mobile: '9876543298', sessionAccess: [{ sessionId: b, allowed: true }] });
+    await Invitee.create({ eventId: ev._id, name: 'Both', email: 'bo@x.com', mobile: '9876543297', sessionAccess: [{ sessionId: a, allowed: true }, { sessionId: b, allowed: true }] });
+    const preview = await request(app).get(`/api/v1/sessions/${b}/deletion-impact`).set(auth(org));
+    expect(preview.body.data).toMatchObject({ blocked: false, removed: 1, kept: 1, contacted: 0 });
   });
 });
 

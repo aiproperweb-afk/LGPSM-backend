@@ -194,7 +194,7 @@ describe('deleting a list or a session leaves the other sessions as they were', 
     await upload(meal, 'BC');
     expect((await dropSession(drinks)).status).toBe(200);
     expect(await inSession(meal)).toBe('Bina,Chirag');
-    expect(await names()).toBe('Asha,Bina,Chirag');
+    expect(await names()).toBe('Bina,Chirag'); // Asha was only in Drinks and nobody was contacted, so she goes with it (set aside)
     const { sets } = await lists();
     expect(sets.length).toBe(2);
     expect(sets.filter((s: any) => s.sessionId === drinks)).toEqual([]); // the list no longer names a session that is gone

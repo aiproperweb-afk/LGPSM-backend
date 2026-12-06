@@ -8,7 +8,8 @@ import { findManageableEvent } from '../utils/eventAccess';
 import { assertEventOpenForChanges } from '../utils/eventLifecycle';
 import { validateAdmissionInput } from '../utils/admissionWindow';
 import { CheckIn } from '../models/CheckIn';
-import { accessSessionIdFor } from '../utils/sessionAccess';
+import { accessSessionIdFor, inviteesAllowedFilter } from '../utils/sessionAccess';
+import { RsvpStatus } from '../models/Invitee';
 
 // The primary session is the event's first-created session
 async function primarySessionId(eventId: string): Promise<string | null> {
@@ -17,6 +18,16 @@ async function primarySessionId(eventId: string): Promise<string | null> {
 }
 
 // A session may keep the same invitees as another session of the same event that has its own list
+/** Two sessions of one event cannot share a name: guest lists and Excel columns find a session by its name */
+async function assertUniqueSessionName(eventId: string, name: unknown, exceptSessionId?: string) {
+  const wanted = String(name ?? '').trim().toLowerCase();
+  if (!wanted) return;
+  const others = await Session.find({ eventId }).select('_id name').lean();
+  if (others.some((o: any) => String(o._id) !== exceptSessionId && String(o.name).trim().toLowerCase() === wanted)) {
+    throw { statusCode: 409, code: 'SESSION_NAME_TAKEN', message: 'This event already has a session with that name. Give each session its own name.' };
+  }
+}
+
 async function assertValidSource(eventId: string, sessionId: string | null, sourceSessionId: string) {
   if (sessionId && sessionId === sourceSessionId) {
     throw { statusCode: 400, message: 'A session cannot copy its own invitee list' };
@@ -41,6 +52,7 @@ export const sessionService = {
     const admissionError = validateAdmissionInput(data.schedule as any, data.admission as any);
     if (admissionError) throw { statusCode: 400, message: admissionError };
 
+    await assertUniqueSessionName(eventId, data.name);
     // Cross-session validation is configured on the primary (first) session only
     if (data.validateAgainstOtherSessions && (await primarySessionId(eventId))) {
       throw { statusCode: 400, message: 'Session access validation can only be set on the first session' };
@@ -143,6 +155,7 @@ export const sessionService = {
     delete (data as any).createdAt;
 
     const eventId = session.eventId.toString();
+    if (data.name !== undefined) await assertUniqueSessionName(eventId, data.name, sessionId);
     if (data.validateAgainstOtherSessions && (await primarySessionId(eventId)) !== sessionId) {
       throw { statusCode: 400, message: 'Session access validation can only be set on the first session' };
     }
@@ -169,6 +182,34 @@ export const sessionService = {
     return updatedSession;
   },
 
+  /**
+   * What deleting a session would do, so the organizer can be told before anything happens:
+   * - contacted: guests of this session who were already sent an invitation (or tried), had their card downloaded, or answered. Organizers
+   *   have paid for those; the session cannot be deleted while there are any.
+   * - removed: guests who are in no other session; with nobody contacted they go with the session (set aside, never erased).
+   * - kept: guests who are also in another session and only lose this one.
+   */
+  async deletionImpact(sessionId: string, organizerId: string): Promise<{ sessionName: string; checkIns: number; contacted: number; cardsDownloaded: number; removed: number; kept: number; blocked: boolean }> {
+    const session = await this.getSessionById(sessionId, organizerId);
+    const eventId = session.eventId;
+    const inSession = { eventId, ...inviteesAllowedFilter(session as any) };
+    const contactedFilter = { ...inSession, $and: [{ $or: [{ invitationStatus: { $ne: 'PENDING' } }, { cardDownloadedAt: { $ne: null } }, { rsvpStatus: { $ne: RsvpStatus.PENDING } }] }] };
+    const sid = accessSessionIdFor(session as any);
+    const onlyHere = {
+      eventId,
+      sessionAccess: { $elemMatch: { sessionId: sid, allowed: true } },
+      $nor: [{ sessionAccess: { $elemMatch: { sessionId: { $ne: sid }, allowed: { $ne: false } } } }],
+    };
+    const [checkIns, contacted, cardsDownloaded, removed, inAll] = await Promise.all([
+      CheckIn.countDocuments({ sessionId: session._id }),
+      Invitee.countDocuments(contactedFilter as any),
+      Invitee.countDocuments({ ...inSession, cardDownloadedAt: { $ne: null } } as any),
+      Invitee.countDocuments(onlyHere as any),
+      Invitee.countDocuments(inSession as any),
+    ]);
+    return { sessionName: session.name, checkIns, contacted, cardsDownloaded, removed, kept: Math.max(0, inAll - removed), blocked: checkIns > 0 || contacted > 0 };
+  },
+
   async deleteSession(sessionId: string, organizerId: string): Promise<ISession> {
     const session = await this.getSessionById(sessionId, organizerId); // Ensures ownership
     const owningEvent = await Event.findById(session.eventId).select('status schedule').lean();
@@ -177,6 +218,20 @@ export const sessionService = {
     if (await CheckIn.exists({ sessionId: session._id })) {
       throw { statusCode: 409, code: 'SESSION_HAS_ATTENDANCE', message: 'Guests have already checked in to this session, so it cannot be deleted. Its attendance history is kept.' };
     }
+    // Guests who were already invited, whose card was downloaded or who answered were told about this session, and the organizer has paid
+    // for that. Deleting it would break their pass and lose what was paid for, so it is refused; the organizer can rename or reschedule it.
+    const impact = await this.deletionImpact(sessionId, organizerId);
+    if (impact.contacted > 0) {
+      const why = impact.cardsDownloaded > 0 ? `${impact.contacted} guest(s) have already been invited, answered or had their card downloaded` : `${impact.contacted} guest(s) have already been invited or answered`;
+      throw { statusCode: 409, code: 'SESSION_HAS_INVITATIONS', message: `This session cannot be deleted: ${why}. They were told about it and your payment is for them. You can rename it or change its time instead.`, details: impact };
+    }
+    // Nobody was contacted: guests who are in no other session go with it (set aside, so nothing is erased and it can be restored)
+    const sid = accessSessionIdFor(session as any);
+    const aloneHere = await Invitee.find({
+      eventId: session.eventId,
+      sessionAccess: { $elemMatch: { sessionId: sid, allowed: true } },
+      $nor: [{ sessionAccess: { $elemMatch: { sessionId: { $ne: sid }, allowed: { $ne: false } } } }],
+    }).select('_id').lean();
 
     // Sessions that kept this session's invitees get their own copy of the list before it disappears
     const dependents = await Session.find({ eventId: session.eventId, sourceSessionId: session._id });
@@ -191,6 +246,13 @@ export const sessionService = {
         await inv.save();
       }
       await Session.updateMany({ _id: { $in: dependents.map((d) => d._id) } }, { inviteeSource: InviteeSource.NEW_LIST, sourceSessionId: null });
+    }
+    // (guests of a session whose list was kept by another session were given that session above, so they are not "alone" any more)
+    if (aloneHere.length > 0) {
+      const stay = await Invitee.find({ _id: { $in: aloneHere.map((g) => g._id) }, sessionAccess: { $elemMatch: { allowed: true, sessionId: { $ne: sid } } } }).select('_id').lean();
+      const stayIds = new Set(stay.map((g) => String(g._id)));
+      const leaving = aloneHere.filter((g) => !stayIds.has(String(g._id))).map((g) => g._id);
+      if (leaving.length > 0) await Invitee.updateMany({ _id: { $in: leaving } }, { $set: { archivedAt: new Date(), archivedReason: 'REMOVED_BY_ORGANIZER', archivedBy: new mongoose.Types.ObjectId(organizerId), archivedByRole: 'ORGANIZER' } });
     }
     // A guest whose only rule was this session must not end up with an empty list: that means "allowed everywhere" and would put them into
     // every other session. Their rule stays, switched off, so they remain "in no session" until someone chooses one.

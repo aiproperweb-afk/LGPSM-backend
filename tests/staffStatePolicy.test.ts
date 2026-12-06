@@ -4,6 +4,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import app from '../src/app';
 import { User, Role } from '../src/models/User';
 import { AuditLog } from '../src/models/AuditLog';
+import { Notification } from '../src/models/Notification';
 import { generateAccessToken } from '../src/utils/token';
 import { hashPassword } from '../src/utils/password';
 
@@ -62,6 +63,7 @@ describe('staff on/off policy, on every route that can change it', () => {
     expect(String(res.body.data._id)).toBe(String(s._id));
     expect(await state(s)).toBe(true);
     expect(await User.countDocuments({ email: s.email })).toBe(1);
+    expect(await Notification.countDocuments({ userId: s._id, type: 'ACCOUNT_REACTIVATED' })).toBe(1);
   });
   it('an organizer cannot reach another organizer\'s staff in either direction', async () => {
     const s = await mkStaff(orgB); const off = await mkStaff(orgB, false);
@@ -78,6 +80,8 @@ describe('staff on/off policy, on every route that can change it', () => {
     expect(list.map((e: any) => e.action)).toEqual(['USER_DEACTIVATED', 'USER_REACTIVATED']);
     expect(list.every((e: any) => String(e.actorId) === String(admin._id) && e.actorType === 'ADMIN')).toBe(true);
     expect(list[1].metadata).toMatchObject({ from: false, to: true, via: 'PATCH' });
+    // the person is told once, and only the switch back on is announced
+    expect(await Notification.countDocuments({ userId: s._id, type: 'ACCOUNT_REACTIVATED' })).toBe(1);
   });
   it('an administrator adding the person again brings the account back, audited as such', async () => {
     const s = await mkStaff(orgA, false);

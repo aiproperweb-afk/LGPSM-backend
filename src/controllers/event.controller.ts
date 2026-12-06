@@ -3,6 +3,7 @@ import { cancellationNoticeService } from '../services/cancellationNotice.servic
 import { eventService } from '../services/event.service';
 import { EventStatus } from '../models/Event';
 import { Role } from '../models/User';
+import { Invitee } from '../models/Invitee';
 import { OBJECT_ID_PATTERN, pageParams, queryString } from '../utils/query';
 
 export const eventController = {
@@ -191,7 +192,9 @@ export const eventController = {
   async getCancellationPreview(req: Request, res: Response, next: NextFunction) {
     try {
       const event = await eventService.findForNotices(req.params.eventId as string, (req as any).user);
-      res.status(200).json({ success: true, data: await cancellationNoticeService.preview(event._id) });
+      // cards already downloaded cost money too, even when no invitation was sent: the organizer is told before cancelling
+      const cardsDownloaded = await Invitee.countDocuments({ eventId: event._id, cardDownloadedAt: { $ne: null } }).setOptions({ includeArchived: true } as any);
+      res.status(200).json({ success: true, data: { ...(await cancellationNoticeService.preview(event._id)), cardsDownloaded } });
     } catch (error) { sendNoticeError(res, next, error); }
   },
 

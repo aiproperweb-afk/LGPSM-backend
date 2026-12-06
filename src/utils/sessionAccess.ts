@@ -57,3 +57,9 @@ export function inviteesAllowedFilter(session: SessionLike) {
     ]
   };
 }
+
+// MongoDB filter for guests who can still attend something: no written rules (allowed everywhere) or at least one rule switched on.
+// A guest whose only session was deleted keeps a switched-off rule and is in no session, so the event totals leave them out.
+export const inSomeSessionFilter = () => ({
+  $or: [{ 'sessionAccess.0': { $exists: false } }, { sessionAccess: { $elemMatch: { allowed: { $ne: false } } } }],
+});

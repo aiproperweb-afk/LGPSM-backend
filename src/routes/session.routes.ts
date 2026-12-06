@@ -29,4 +29,5 @@ sessionRoutes.use(authenticate);
 
 sessionRoutes.get('/:sessionId', authorizeRoles(Role.ADMIN, Role.ORGANIZER), sessionController.getSessionById);
 sessionRoutes.patch('/:sessionId', authorizeRoles(Role.ADMIN, Role.ORGANIZER), validate(updateSessionSchema), auditAction({ action: 'SESSION_UPDATE', entityType: 'Session', entityParam: 'sessionId', eventOf: 'Session' }), sessionController.updateSession);
+sessionRoutes.get('/:sessionId/deletion-impact', authorizeRoles(Role.ADMIN, Role.ORGANIZER), sessionController.deletionImpact);
 sessionRoutes.delete('/:sessionId', authorizeRoles(Role.ADMIN, Role.ORGANIZER), auditAction({ action: 'SESSION_DELETE', entityType: 'Session', entityParam: 'sessionId', eventOf: 'Session', critical: true }), sessionController.deleteSession);

@@ -35,6 +35,16 @@ const validateDietaryOptions = (preference: { enabled?: boolean; options?: any[]
   if (options.some((entry: any) => longer(entry?.title, FOOD_TITLE_MAX_LENGTH))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: `Keep each food question title to ${FOOD_TITLE_MAX_LENGTH} characters.` });
   }
+  const norm = (t: unknown) => String(t ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const questions = options.filter((e: any) => e && typeof e === 'object');
+  const titles = questions.map((e: any) => norm(e.title) || 'dietary preference');
+  if (new Set(titles).size !== titles.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'The same food question is added twice. Give each question a different title.' });
+  }
+  const optionLists: unknown[][] = options.map((e: any) => (typeof e === 'string' ? [e] : e.options));
+  if (optionLists.some((list) => { const keys = list.map(norm).filter(Boolean); return new Set(keys).size !== keys.length; })) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'An option is repeated inside a food question. Keep each option once.' });
+  }
   if (options.some((entry: any) => (typeof entry === 'string' ? [entry] : entry.options).some((o: unknown) => longer(o, FOOD_OPTION_MAX_LENGTH)))) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: `Keep each food option to ${FOOD_OPTION_MAX_LENGTH} characters.` });
   }
