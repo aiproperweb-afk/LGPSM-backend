@@ -255,6 +255,7 @@ describe('Phase 4 — invitation token and admission credential are separate', (
     it('a resend issues a new admission credential and leaves the invitation link as it was', async () => {
       const g = await invited('Anna', 'anna');
       const inv: any = await Invitation.findOne({ inviteeId: g.id });
+      await Invitee.updateOne({ _id: g.id }, { invitationStatus: 'FAILED' }); // Resend is only for a guest whose last delivery failed
       const res = await request(app).post(`/api/v1/events/${event._id}/invitations/resend`).set(auth(tOrg)).send({ invitationIds: [String(inv._id)] });
       expect(res.status).toBe(200);
       const now: any = await Invitee.findById(g.id).select('+qrTokenCipher').lean();

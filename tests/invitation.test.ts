@@ -159,7 +159,8 @@ describe('Invitation Service', () => {
     const oldTokenHash = invitee?.qrTokenHash;
     const oldInvitation = await Invitation.findOne({ inviteeId });
 
-    // 2. Failed resend
+    // 2. Failed resend (Resend is only for a guest whose last delivery failed, e.g. a bounce reported later)
+    await Invitee.updateOne({ _id: inviteeId }, { invitationStatus: InvitationStatus.FAILED });
     (sendEmail as jest.Mock).mockRejectedValueOnce(new Error('SMTP_ERROR'));
     await invitationService.resendInvitations(eventId.toString(), organizerId.toString(), [(oldInvitation!._id as any).toString()]);
 
@@ -311,14 +312,32 @@ describe('Invitation Service', () => {
       wa.mockRestore();
     });
 
+    // Resending costs money: a guest who already received the invitation is never sent it again, whoever asks
+    it('never resends to a guest who already received the invitation', async () => {
+      (sendEmail as jest.Mock).mockResolvedValue(true);
+      const guest = await Invitee.create({ eventId, name: 'Got It', email: 'got@example.com' });
+      await invitationService.sendInvitations(eventId.toString(), organizerId.toString(), [String(guest._id)], DeliveryChannel.EMAIL);
+      const sent = await Invitee.findById(guest._id);
+      const invitation = await Invitation.findOne({ inviteeId: guest._id });
+      (sendEmail as jest.Mock).mockClear();
+
+      const [result] = await invitationService.resendInvitations(eventId.toString(), organizerId.toString(), [String(invitation!._id)], DeliveryChannel.EMAIL);
+
+      expect(result.status).toBe('SKIPPED');
+      expect(result.failureReason).toBe(SKIPPED_ALREADY_INVITED);
+      expect(sendEmail).not.toHaveBeenCalled();
+      expect(await Invitation.countDocuments({ inviteeId: guest._id })).toBe(1);
+      expect((await Invitee.findById(guest._id))?.qrTokenHash).toBe(sent?.qrTokenHash);
+    });
+
     it('keeps a skipped guest\'s existing pass when resending to them', async () => {
       (sendEmail as jest.Mock).mockResolvedValue(true);
       const guest = await Invitee.create({ eventId, name: 'Was Emailed', email: 'was@example.com' });
       await invitationService.sendInvitations(eventId.toString(), organizerId.toString(), [String(guest._id)], DeliveryChannel.EMAIL);
       const sent = await Invitee.findById(guest._id);
       const invitation = await Invitation.findOne({ inviteeId: guest._id });
-      // The email is later removed, so "All" has nothing usable for this guest
-      await Invitee.updateOne({ _id: guest._id }, { $unset: { email: 1 }, $set: { mobile: '999' } });
+      // The email is later removed (and the delivery reported failed), so "All" has nothing usable for this guest
+      await Invitee.updateOne({ _id: guest._id }, { $unset: { email: 1 }, $set: { mobile: '999', invitationStatus: InvitationStatus.FAILED } });
 
       const [result] = await invitationService.resendInvitations(eventId.toString(), organizerId.toString(), [String(invitation!._id)], DeliveryChannel.BOTH);
 

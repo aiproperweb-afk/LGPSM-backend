@@ -326,6 +326,9 @@ class EventService {
         }
         if (category && typeof category === 'object')
             delete category.subcategories;
+        // the same "Number of invites" the events list gives (the detail page's status pill reads it; it was missing here, so a sent event showed "Invitation not sent")
+        json.invitationsSent = (await (0, event_repository_1.getInvitationCounts)([event._id])).get(String(event._id)) || 0;
+        json.cardsDownloaded = !!event.cardsDownloadedAt;
         return json;
     }
     async updateEvent(eventId, organizerId, rawUpdateData, role, expectedUpdatedAt) {

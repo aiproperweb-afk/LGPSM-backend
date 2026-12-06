@@ -257,7 +257,7 @@ describe('Phase 6 — Step 12: Check-in, Access Validation & Logs', () => {
 
       expect(res.statusCode).toBe(400);
       expect(res.body.success).toBe(false);
-      expect(res.body.message).toContain('QR token does not belong');
+      expect(res.body.message).toContain('for a different event');
     });
   });
 
@@ -339,7 +339,7 @@ describe('Phase 6 — Step 12: Check-in, Access Validation & Logs', () => {
 
       expect(res.statusCode).toBe(403);
       expect(res.body.success).toBe(false);
-      expect(res.body.message).toContain('Invitee does not have permission');
+      expect(res.body.message).toContain('not invited to this session');
     });
 
     it('should ignore client-supplied allowed: true flag and enforce backend DB check', async () => {
@@ -369,7 +369,7 @@ describe('Phase 6 — Step 12: Check-in, Access Validation & Logs', () => {
 
       expect(res.statusCode).toBe(403);
       expect(res.body.success).toBe(false);
-      expect(res.body.message).toContain('Staff is not assigned');
+      expect(res.body.message).toContain('You are not assigned');
     });
   });
 
@@ -393,7 +393,7 @@ describe('Phase 6 — Step 12: Check-in, Access Validation & Logs', () => {
 
       expect(res.statusCode).toBe(400);
       expect(res.body.success).toBe(false);
-      expect(res.body.message).toContain('RSVP is DECLINED');
+      expect(res.body.message).toContain('said they will not attend');
     });
   });
 
@@ -420,7 +420,7 @@ describe('Phase 6 — Step 12: Check-in, Access Validation & Logs', () => {
 
       expect(res2.statusCode).toBe(409);
       expect(res2.body.success).toBe(false);
-      expect(res2.body.message).toContain('already checked into this session');
+      expect(res2.body.message).toContain('already checked in to this session');
     });
 
     it('requires a check-in to the primary session when it has access validation enabled', async () => {

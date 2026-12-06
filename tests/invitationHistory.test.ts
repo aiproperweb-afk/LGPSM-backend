@@ -65,6 +65,8 @@ describe('Clear invitation delivery history', () => {
     await request(app).delete(`${url()}/history`).set('Authorization', auth(owner));
     expect(await Invitation.countDocuments({ eventId })).toBe(2);
 
+    // Resend is only for a guest whose last delivery failed
+    await Invitee.updateOne({ _id: inviteeIds[0] }, { invitationStatus: InvitationStatus.FAILED });
     const record = await Invitation.findOne({ inviteeId: inviteeIds[0] });
     const results = await invitationService.resendInvitations(eventId, String(owner._id), [String(record!._id)]);
     expect(results[0].status).toBe(InvitationDeliveryStatus.SENT);
@@ -73,6 +75,8 @@ describe('Clear invitation delivery history', () => {
 
   it('shows a resent guest in the history again (as a new entry) but not the guests that were not resent', async () => {
     await request(app).delete(`${url()}/history`).set('Authorization', auth(owner));
+    // Resend is only for a guest whose last delivery failed
+    await Invitee.updateOne({ _id: inviteeIds[0] }, { invitationStatus: InvitationStatus.FAILED });
     const record = await Invitation.findOne({ inviteeId: inviteeIds[0] });
     await invitationService.resendInvitations(eventId, String(owner._id), [String(record!._id)]);
 
@@ -85,12 +89,23 @@ describe('Clear invitation delivery history', () => {
 
   it('shows a guest again after a new send', async () => {
     await request(app).delete(`${url()}/history`).set('Authorization', auth(owner));
-    // Send only reaches guests not yet invited; delivering again to an invited guest is Resend
+    // Send only reaches guests not yet invited; delivering again to a guest whose sending failed is Resend
+    await Invitee.updateOne({ _id: inviteeIds[1] }, { invitationStatus: InvitationStatus.FAILED });
     const existing = await Invitation.findOne({ inviteeId: inviteeIds[1] });
     await invitationService.resendInvitations(eventId, String(owner._id), [String(existing!._id)], DeliveryChannel.EMAIL);
     // the resend adds a fresh history record, which is visible even though the older one stays cleared
     const newest = (await Invitation.find({ inviteeId: inviteeIds[1] }).sort({ createdAt: -1 }).limit(1))[0];
     expect(newest?.clearedAt).toBeUndefined();
+  });
+
+  it('refuses a resend when every chosen guest already received the invitation', async () => {
+    const record = await Invitation.findOne({ inviteeId: inviteeIds[0] });
+    (sendEmail as jest.Mock).mockClear();
+    const res = await request(app).post(`${url()}/resend`).set('Authorization', auth(owner)).send({ invitationIds: [String(record!._id)], channel: 'EMAIL' });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('ALREADY_INVITED');
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(await Invitation.countDocuments({ eventId, inviteeId: inviteeIds[0] })).toBe(1);
   });
 
   it('is idempotent: clearing an already cleared history changes nothing', async () => {

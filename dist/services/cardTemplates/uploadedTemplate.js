@@ -18,6 +18,7 @@ exports.redetectTextZones = redetectTextZones;
 exports.rebuildUploadedLayout = rebuildUploadedLayout;
 exports.asStaticUpload = asStaticUpload;
 exports.withCurrentLayout = withCurrentLayout;
+const displayDate_1 = require("../../utils/displayDate");
 const User_1 = require("../../models/User");
 const category_service_1 = require("../category.service");
 const mongoose_1 = __importDefault(require("mongoose"));
@@ -183,7 +184,7 @@ async function createUploadedTemplate(actor, input) {
     const spec = dynamic ? buildDynamicUploadedSpec(input.imageKey, media.width, media.height, light, found.zones) : buildUploadedSpec(input.imageKey, media.width, media.height, found.zones, light);
     const detection = { detected: found.detected, reason: found.reason };
     const created = await Template_1.Template.create({
-        name: input.name?.trim() || `Uploaded template ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`,
+        name: input.name?.trim() || `Uploaded template ${(0, displayDate_1.displayDay)(new Date())}`,
         ...(input.categoryId ? { categoryId: new mongoose_1.default.Types.ObjectId(input.categoryId) } : {}),
         ...(input.subcategoryId ? { subcategoryId: new mongoose_1.default.Types.ObjectId(input.subcategoryId) } : {}),
         previewImageKey: input.imageKey,

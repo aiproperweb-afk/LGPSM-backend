@@ -1,3 +1,4 @@
+import { displayDay } from '../utils/displayDate';
 import mongoose from 'mongoose';
 import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'pdf-lib';
 import sharp from 'sharp';
@@ -20,7 +21,7 @@ const PAGE = { w: 595.28, h: 841.89, margin: 48 };
 
 const amount = (n: number) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (n: number) => `INR ${amount(n)}`;
-const day = (d: Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const day = (d: Date) => displayDay(new Date(d), 'Asia/Kolkata');
 
 /** Writes text; what the PDF's own font cannot spell (Bengali, Devanagari and so on) is drawn as a picture with the card fonts */
 async function writer(pdf: PDFDocument) {

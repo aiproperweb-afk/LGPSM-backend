@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { invitationService } from '../services/invitation.service';
+import { invitationService, SKIPPED_ALREADY_INVITED } from '../services/invitation.service';
 import { DeliveryChannel } from '../models/Invitation';
 import { shapePreview } from '../utils/previewImage';
 import { pageParams } from '../utils/query';
@@ -67,6 +67,10 @@ export const invitationController = {
 
       if (req.body.payLater && user.role !== 'ADMIN') return res.status(403).json({ success: false, message: 'Only an administrator can choose Pay Later.' });
       const results = await invitationService.resendInvitations(eventId, user, invitationIds, channel, { payLater: req.body.payLater === true });
+      // every chosen guest already has the invitation: nothing was sent and nothing was charged
+      if (results.length > 0 && results.every((r: any) => r.status === 'SKIPPED' && r.failureReason === SKIPPED_ALREADY_INVITED)) {
+        return res.status(409).json({ success: false, error: 'Conflict', code: 'ALREADY_INVITED', message: 'These guests have already been sent their invitation, so it was not sent again. Only guests whose sending failed can be sent again.', results, summary: deliverySummary(results) });
+      }
       return res.status(200).json({ success: true, message: 'Invitations resent successfully', results, summary: deliverySummary(results) });
     } catch (error: any) {
       if (error.message === 'EVENT_NOT_FOUND') return res.status(404).json({ error: 'Not Found', message: 'Event not found or access denied' });

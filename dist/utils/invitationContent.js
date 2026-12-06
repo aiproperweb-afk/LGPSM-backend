@@ -3,11 +3,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.formatCardTime = exports.formatCardWeekday = exports.formatCardDate = void 0;
 exports.buildInvitationContent = buildInvitationContent;
 exports.startOfTodayInAppZone = startOfTodayInAppZone;
+const displayDate_1 = require("./displayDate");
 const env_1 = require("../config/env");
 const sessionAccess_1 = require("./sessionAccess");
 // Server-rendered dates (cards, emails, WhatsApp) use the platform time zone, never the host's.
 const format = (d, options) => new Intl.DateTimeFormat('en-US', { timeZone: env_1.env.APP_TIMEZONE, ...options }).format(d);
-const formatCardDate = (d) => format(d, { year: 'numeric', month: 'short', day: '2-digit' }).toUpperCase();
+// dd-mm-yyyy in messages to guests (emails, WhatsApp, notices), as everywhere in the app: "07-12-2026"
+const formatCardDate = (d) => (0, displayDate_1.displayDay)(d);
 exports.formatCardDate = formatCardDate;
 const formatCardWeekday = (d) => format(d, { weekday: 'long' }).toUpperCase();
 exports.formatCardWeekday = formatCardWeekday;

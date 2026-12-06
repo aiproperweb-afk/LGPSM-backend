@@ -520,6 +520,7 @@ describe('P4 — individual access pass: revoke, replace, history', () => {
       let h = (await history('nora')).body.data as any[];
       expect(h.map((e) => e.type)).toEqual(['ACTIVATED', 'ISSUED']);
       const inv: any = await Invitation.findOne({ inviteeId: guests.nora.inv._id });
+      await Invitee.updateOne({ _id: guests.nora.inv._id }, { invitationStatus: 'FAILED' }); // Resend is only for a guest whose last delivery failed
       await request(app).post(`/api/v1/events/${event._id}/invitations/resend`).set(auth(tOrg)).send({ invitationIds: [String(inv._id)] });
       h = (await history('nora')).body.data as any[];
       expect(h.map((e) => e.type)).toEqual(['ACTIVATED', 'REPLACED', 'ACTIVATED', 'ISSUED']);

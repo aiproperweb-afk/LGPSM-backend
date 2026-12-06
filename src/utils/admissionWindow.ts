@@ -1,3 +1,4 @@
+import { displayDateTime } from './displayDate';
 import { env } from '../config/env';
 
 // Admission ("check-in") window.
@@ -61,11 +62,10 @@ export function admissionState(window: Pick<AdmissionWindow, 'opensAt' | 'closes
   return 'OPEN';
 }
 
-/** "31 Oct 2026, 9:00 AM IST", written in the platform timezone so staff read the same wall-clock time as the organizer. */
+/** "31-10-2026, 9:00 AM IST", written in the platform timezone so staff read the same wall-clock time as the organizer. */
 export function formatAdmissionTime(d: Date): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: env.APP_TIMEZONE, day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short'
-  }).format(d);
+  const zone = new Intl.DateTimeFormat('en-IN', { timeZone: env.APP_TIMEZONE, timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value;
+  return `${displayDateTime(d)}${zone ? ` ${zone}` : ''}`;
 }
 
 /** Rule for what an organizer may save. Returns an error message, or null when acceptable. */

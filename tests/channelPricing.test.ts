@@ -93,11 +93,16 @@ describe('sending', () => {
     expect(await Invitation.countDocuments({ eventId: ev._id })).toBe(0);
   });
 
-  it('after paying for email, adding WhatsApp costs the difference up to both; resending costs nothing', async () => {
+  it('after paying for email, adding WhatsApp costs the difference up to both; an already-sent guest is not resent', async () => {
     const ids = await guests(2);
     await pay(ids, 'EMAIL');
     expect((await send(ids, 'EMAIL')).status).toBe(200);
+    // a guest who received the invitation is never sent it again (and so never charged again)
+    expect((await resend(ids, 'EMAIL')).status).toBe(409);
+    // Resend is for a guest whose sending failed
+    await Invitee.updateMany({ _id: { $in: ids } }, { invitationStatus: 'FAILED' });
     expect((await resend(ids, 'EMAIL')).status).toBe(200);
+    await Invitee.updateMany({ _id: { $in: ids } }, { invitationStatus: 'FAILED' });
     expect(await quote(ids, 'WHATSAPP')).toMatchObject({ subtotal: 4, lines: [{ label: 'Upgrade to Email + WhatsApp', count: 2, rate: 2, amount: 4 }] });
     expect((await resend(ids, 'WHATSAPP')).status).toBe(402);
     await pay(ids, 'WHATSAPP');

@@ -1,3 +1,4 @@
+import { displayDay } from '../../utils/displayDate';
 import { User } from '../../models/User';
 import { canUseCategory } from '../category.service';
 import mongoose from 'mongoose';
@@ -157,7 +158,7 @@ export async function createUploadedTemplate(actor: { userId: string; role?: str
   const spec = dynamic ? buildDynamicUploadedSpec(input.imageKey, media.width, media.height, light, found.zones) : buildUploadedSpec(input.imageKey, media.width, media.height, found.zones, light);
   const detection = { detected: found.detected, reason: found.reason };
   const created = await Template.create({
-    name: input.name?.trim() || `Uploaded template ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`,
+    name: input.name?.trim() || `Uploaded template ${displayDay(new Date())}`,
     ...(input.categoryId ? { categoryId: new mongoose.Types.ObjectId(input.categoryId) } : {}),
     ...(input.subcategoryId ? { subcategoryId: new mongoose.Types.ObjectId(input.subcategoryId) } : {}),
     previewImageKey: input.imageKey,

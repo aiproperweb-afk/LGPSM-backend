@@ -176,4 +176,22 @@ describe('Invitees — sessionAccessId filter', () => {
     expect(res.body.data.length).toBe(1);
     expect(res.body.data[0]._id).toBe(String(match._id));
   });
+  it('finds a guest by phone number however it is typed (spaces, dashes, +91)', async () => {
+    const bina = await Invitee.create({
+      eventId: event._id,
+      name: 'Bina Das',
+      mobile: '9800000012',
+      invitationStatus: InvitationStatus.PENDING,
+      rsvpStatus: RsvpStatus.PENDING,
+      sessionAccess: [{ sessionId: sessionA._id, allowed: true }],
+    });
+    for (const search of ['+91 98000 00012', '98000-00012', '919800000012', '00012']) {
+      const res = await request(app)
+        .get(`/api/v1/events/${event._id}/invitees`)
+        .query({ search })
+        .set('Authorization', `Bearer ${organizerToken}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.map((x: any) => x._id)).toEqual([String(bina._id)]);
+    }
+  });
 });

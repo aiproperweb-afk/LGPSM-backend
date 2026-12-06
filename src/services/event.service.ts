@@ -3,7 +3,7 @@ import { Invoice } from '../models/Invoice';
 import { deleteMedia } from './mediaStorage';
 import { activeAssignmentsOf } from './systemUserAssignment.service';
 import { canUseCategory } from './category.service';
-import { eventRepository, EventFilter, Pagination } from '../repositories/event.repository';
+import { eventRepository, EventFilter, Pagination, getInvitationCounts } from '../repositories/event.repository';
 import { IEvent, Event, EventStatus } from '../models/Event';
 import { Category } from '../models/Category';
 import { templateService } from './template.service';
@@ -286,6 +286,9 @@ export class EventService {
       if (sub) json.subcategory = { _id: sub._id, name: sub.name, isCustom: !!sub.ownerId };
     }
     if (category && typeof category === 'object') delete category.subcategories;
+    // the same "Number of invites" the events list gives (the detail page's status pill reads it; it was missing here, so a sent event showed "Invitation not sent")
+    json.invitationsSent = (await getInvitationCounts([event._id])).get(String(event._id)) || 0;
+    json.cardsDownloaded = !!(event as any).cardsDownloadedAt;
     return json;
   }
 

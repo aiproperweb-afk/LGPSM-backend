@@ -165,7 +165,7 @@ describe('upload your own template', () => {
     const res = await make(a, { imageKey: await upload(a) });
     expect(res.status).toBe(201);
     const t: any = await Template.findById(res.body.data._id).lean();
-    expect(t.name).toMatch(/^Uploaded template \d{2} \w{3} \d{4}$/);
+    expect(t.name).toMatch(/^Uploaded template \d{2}-\d{2}-\d{4}$/);
     expect(t.categoryId).toBeUndefined();
   });
 

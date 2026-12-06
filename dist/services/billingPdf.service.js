@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MAX_INVOICES_PER_PDF = void 0;
 exports.buildBillingPdf = buildBillingPdf;
+const displayDate_1 = require("../utils/displayDate");
 const mongoose_1 = __importDefault(require("mongoose"));
 const pdf_lib_1 = require("pdf-lib");
 const sharp_1 = __importDefault(require("sharp"));
@@ -23,7 +24,7 @@ const LINE = (0, pdf_lib_1.rgb)(0.88, 0.906, 0.949);
 const PAGE = { w: 595.28, h: 841.89, margin: 48 };
 const amount = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (n) => `INR ${amount(n)}`;
-const day = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const day = (d) => (0, displayDate_1.displayDay)(new Date(d), 'Asia/Kolkata');
 /** Writes text; what the PDF's own font cannot spell (Bengali, Devanagari and so on) is drawn as a picture with the card fonts */
 async function writer(pdf) {
     const regular = await pdf.embedFont(pdf_lib_1.StandardFonts.Helvetica);

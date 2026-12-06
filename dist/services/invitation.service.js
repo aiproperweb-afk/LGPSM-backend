@@ -590,9 +590,13 @@ exports.invitationService = {
         const invitations = await Invitation_1.Invitation.find({ _id: { $in: validObjectIds }, eventId }).populate({ path: 'inviteeId', select: '+qrTokenCipher +invitationTokenCipher' });
         if (invitations.length === 0)
             throw new Error('INVALID_INVITATIONS');
+        // Resend is only for a guest whose sending failed: a guest who already received the invitation is never sent (or charged for) it again,
+        // whatever the caller asks. The app and web only offer Resend for failed guests; this holds for any other caller too.
+        // (a revoked pass is left to its own, clearer message: "use Replace Access Pass")
+        const alreadyInvited = (invitee) => !!invitee && invitee.invitationStatus === Invitee_1.InvitationStatus.SENT && !invitee.credentialRevokedAt;
         // the same rule as a first send: it is paid for before it goes (a channel the guest already received costs nothing more)
         const asks = invitations.flatMap((i) => {
-            if (!i.inviteeId || i.inviteeId.credentialRevokedAt)
+            if (!i.inviteeId || i.inviteeId.credentialRevokedAt || alreadyInvited(i.inviteeId))
                 return [];
             const purpose = purposeOfUse(channelsForInvitee((channelOverride || i.channel), i.inviteeId));
             return purpose ? [{ id: String(i.inviteeId._id), purpose }] : [];
@@ -602,10 +606,16 @@ exports.invitationService = {
         const results = [];
         const outcomes = await (0, concurrency_1.mapLimit)(invitations, sendConcurrency(), async (invitation) => {
             const invitee = invitation.inviteeId;
+            const skippedAsInvited = () => ({ invitationId: invitation._id, inviteeId: invitee._id, inviteeName: invitee.name, status: 'SKIPPED', failureReason: exports.SKIPPED_ALREADY_INVITED });
+            if (alreadyInvited(invitee))
+                return skippedAsInvited();
             if (invitee && !(await (0, inviteeClaim_1.claimInviteeForIssue)(invitee._id))) {
                 return { invitationId: invitation._id, inviteeId: invitee._id, inviteeName: invitee.name, status: 'SKIPPED', failureReason: exports.SKIPPED_IN_PROGRESS };
             }
             try {
+                // What was read before the claim may be out of date: another request may have delivered to this guest in between
+                if (invitee && alreadyInvited(await Invitee_1.Invitee.findById(invitee._id).select('invitationStatus credentialRevokedAt').lean()))
+                    return skippedAsInvited();
                 if (!invitee) {
                     invitation.status = Invitation_1.InvitationDeliveryStatus.FAILED;
                     invitation.failureReason = 'INVITEE_DELETED';

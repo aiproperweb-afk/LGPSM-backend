@@ -1,3 +1,4 @@
+import { displayDay } from './displayDate';
 import { env } from '../config/env';
 import { inviteeAllowedInSession } from './sessionAccess';
 
@@ -5,7 +6,8 @@ import { inviteeAllowedInSession } from './sessionAccess';
 const format = (d: Date, options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat('en-US', { timeZone: env.APP_TIMEZONE, ...options }).format(d);
 
-export const formatCardDate = (d: Date) => format(d, { year: 'numeric', month: 'short', day: '2-digit' }).toUpperCase();
+// dd-mm-yyyy in messages to guests (emails, WhatsApp, notices), as everywhere in the app: "07-12-2026"
+export const formatCardDate = (d: Date) => displayDay(d);
 export const formatCardWeekday = (d: Date) => format(d, { weekday: 'long' }).toUpperCase();
 export const formatCardTime = (d: Date) => format(d, { hour: '2-digit', minute: '2-digit', hour12: true });
 

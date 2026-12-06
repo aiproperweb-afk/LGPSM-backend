@@ -202,8 +202,11 @@ exports.inviteeService = {
         if (options.search) {
             const escaped = options.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const pattern = { $regex: escaped, $options: 'i' };
+            // a phone number matches however it is typed ("+91 98000 00012", "98000-00012"): compare digits with the stored number and its +91 form
+            const digits = /[a-z@]/i.test(options.search) ? '' : options.search.replace(/\D/g, '');
+            const byDigits = digits.length >= 4 ? [{ mobile: { $regex: digits } }, { mobileKey: { $regex: digits } }] : [];
             andConditions.push({
-                $or: [{ name: pattern }, { email: pattern }, { mobile: pattern }],
+                $or: [{ name: pattern }, { email: pattern }, { mobile: pattern }, ...byDigits],
             });
         }
         if (andConditions.length > 0) {

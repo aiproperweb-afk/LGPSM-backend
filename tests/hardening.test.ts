@@ -414,12 +414,14 @@ describe('production hardening', () => {
     it('two simultaneous sends deliver once', async () => {
       const ev = await mkEvent(); const g = await mkGuest(ev._id);
       const results = await Promise.all([1, 2, 3].map(() => request(app).post(`/api/v1/events/${ev._id}/invitations/send`).set(auth(tOrg)).send({ inviteeIds: [String(g._id)], channel: 'EMAIL' })));
-      expect(results.every((r) => r.status === 200)).toBe(true);
+      // the losers are told the guest is being (or has been) sent to; none of them sends
+      expect(results.every((r) => r.status === 200 || (r.status === 409 && r.body.code === 'ALREADY_INVITED'))).toBe(true);
       expect(mails.filter((m) => m.to === g.email)).toHaveLength(1);
     });
     it('two simultaneous re-sends deliver once and the delivered pass is the valid one', async () => {
       const ev = await mkEvent(); const g = await mkGuest(ev._id);
       await request(app).post(`/api/v1/events/${ev._id}/invitations/send`).set(auth(tOrg)).send({ inviteeIds: [String(g._id)], channel: 'EMAIL' });
+      await Invitee.updateOne({ _id: g._id }, { invitationStatus: 'FAILED' }); // Resend is only for a guest whose last delivery failed
       const inv: any = await Invitation.findOne({ eventId: ev._id, inviteeId: g._id });
       mails.length = 0;
       const results = await Promise.all([1, 2, 3].map(() => request(app).post(`/api/v1/events/${ev._id}/invitations/resend`).set(auth(tOrg)).send({ invitationIds: [String(inv._id)] })));
