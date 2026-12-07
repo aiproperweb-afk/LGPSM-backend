@@ -123,6 +123,25 @@ describe('sending', () => {
     expect(await quote(ids, null)).toMatchObject({ payable: true, rate: 3, subtotal: 3 });
   });
 
+  it('Digital + Print: paid once on sending; the cards are then downloaded with no second payment', async () => {
+    await Event.updateOne({ _id: ev._id }, { invitationType: 'BOTH' });
+    ev = await Event.findById(ev._id);
+    const ids = await guests(2);
+    // cards come after sending (the download refuses unsent guests), so the send is the one payment
+    const plan = () => request(app).post(`/api/v1/events/${ev._id}/invitation-cards/plan`).set(auth(org)).send({ inviteeIds: ids });
+    expect((await plan()).body.code).toBe('INVITATIONS_NOT_SENT');
+    expect(await quote(ids, 'WHATSAPP')).toMatchObject({ payable: true, subtotal: 8 });
+    await pay(ids, 'WHATSAPP');
+    expect((await send(ids, 'WHATSAPP')).status).toBe(200);
+    expect(await quote(ids, null)).toMatchObject({ payable: false, subtotal: 0 });
+    const planned = await plan();
+    expect(planned.status).toBeLessThan(300);
+    expect(planned.body.data.total).toBe(2);
+    // marking the cards made does not put anything on the bill
+    await Invitee.updateMany({ _id: { $in: ids } }, { cardDownloadedAt: new Date() });
+    expect(await bill()).toMatchObject({ dueInvitees: 0, due: 0 });
+  });
+
   it('keeps an event\'s prices once something was sent; an event with nothing sent follows the new ones', async () => {
     const ids = await guests(1);
     await pay(ids, 'EMAIL');

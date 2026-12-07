@@ -117,6 +117,28 @@ async function auditStateChange(actor: Actor, target: any, active: boolean, via:
   });
 }
 
+export const SAME_PASSWORD_MESSAGE = 'This email address is already a system user for another organizer with this same password, so they could not sign in. Choose a different password.';
+
+/**
+ * One person may be a system user for several organizers, but sign-in tells the accounts apart only by the password. Refuse a password
+ * that another active system user with the same email already has, here, when the account is added or changed, instead of the person
+ * finding out at the sign-in screen. Removed (inactive) accounts do not count: sign-in ignores them.
+ */
+async function assertStaffPasswordNotShared(email: string, password: string | null | undefined, exceptId?: unknown) {
+  if (!password) return;
+  const others: any[] = await User.find({
+    email: String(email).toLowerCase().trim(),
+    role: Role.SYSTEM_USER,
+    isActive: { $ne: false },
+    ...(exceptId ? { _id: { $ne: exceptId } } : {})
+  });
+  if (!others.length) return;
+  const { verifyPassword } = await import('../utils/password');
+  for (const other of others) {
+    if (other.passwordHash && (await verifyPassword(password, other.passwordHash))) throw { statusCode: 409, message: SAME_PASSWORD_MESSAGE };
+  }
+}
+
 async function reactivateStaff(existing: any, data: any, ownerId: string) {
   const phone = data.phone ? normalizePhoneNumber(data.phone) : undefined;
   const { hashPassword } = await import('../utils/password');
@@ -292,6 +314,7 @@ export const userService = {
       const mine: any[] = await User.find({ email: String(data.email).toLowerCase().trim(), role: Role.SYSTEM_USER, createdBy: ownerId });
       // other accounts, and other organizers' staff, may share this email; the same organizer's own list shows a person once
       if (mine.some((u) => u.isActive !== false)) throw { statusCode: 400, message: 'This person is already one of your system users.' };
+      await assertStaffPasswordNotShared(data.email, data.password);
       const inactiveStaff = mine.find((u) => u.isActive === false);
       if (inactiveStaff) {
         // A person the organizer removed earlier can be added again: the removed account comes back (with the new details), so an organizer
@@ -490,6 +513,11 @@ export const userService = {
       if ((data.profile as any).organizationType === 'INDIVIDUAL') updatePayload['profile.organizationName'] = '';
       if ((data.profile as any).invitationChannel !== undefined) updatePayload['profile.invitationChannel'] = (data.profile as any).invitationChannel;
       if (data.profile.logoKey !== undefined) updatePayload['profile.logoKey'] = data.profile.logoKey;
+    }
+    if (target.role === Role.SYSTEM_USER && (data.password || updatePayload.email)) {
+      // the password the account will have after this change: the new one, or (when only the email changes) the one it has now
+      const kept = decryptToken((target as any).tempPasswordCipher);
+      await assertStaffPasswordNotShared(updatePayload.email ?? target.email, data.password || kept, userId);
     }
     if (data.password) {
       const { hashPassword } = await import('../utils/password');

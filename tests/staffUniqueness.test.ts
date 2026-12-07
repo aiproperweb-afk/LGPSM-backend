@@ -56,7 +56,9 @@ describe('one listing of a person per organizer, even under simultaneous request
 
   it('the same person may still be staff of a different organizer (shared contact details are allowed)', async () => {
     expect((await request.post('/api/users').set(bearer(orgA)).send(staffBody('shared@x.test', 60))).status).toBe(201);
-    expect((await request.post('/api/users').set(bearer(orgB)).send(staffBody('shared@x.test', 60))).status).toBe(201);
+    // (with a password of their own: the same one as orgA's account would make sign-in ambiguous, and is refused)
+    expect((await request.post('/api/users').set(bearer(orgB)).send(staffBody('shared@x.test', 60))).status).toBe(409);
+    expect((await request.post('/api/users').set(bearer(orgB)).send(staffBody('shared@x.test', 60, { password: 'OtherStaff5678!' }))).status).toBe(201);
     expect(await count('shared@x.test', orgA)).toBe(1);
     expect(await count('shared@x.test', orgB)).toBe(1);
   });

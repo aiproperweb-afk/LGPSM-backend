@@ -202,6 +202,10 @@ async function channelState(event) {
             event.pricing = { ...(event.pricing || {}), rates };
         }
     }
+    // Digital + Print: cards are downloaded only for guests already sent their invitation, and that sending is the one payment. The card
+    // itself adds nothing (charged once, on sending). The stored prices are left as they are.
+    if (event.invitationType === 'BOTH')
+        rates = { ...rates, card: 0 };
     // an event under an administrator's own account is the platform's own: there is nobody to bill; so is one where every price is 0
     const priced = !adminOwned && channelPricing_1.RATE_KEYS.some((k) => rates[k] > 0);
     const used = priced ? [...received.values()].reduce((sum, g) => sum + (0, channelPricing_1.valueOf)(g, rates), 0) : 0;
@@ -306,7 +310,7 @@ exports.billingService = {
     async listEventBills(organizerId) {
         const gst = await platformSettings_service_1.platformSettingsService.gstPercent();
         const all = await Event_1.Event.find({ organizerId })
-            .select('title schedule createdAt pricing organizerId status paymentRequest payLater')
+            .select('title schedule createdAt pricing organizerId status paymentRequest payLater invitationType')
             .sort({ 'schedule.start': -1 })
             .lean();
         // a cancelled event has nothing left to pay, except what was sent on Pay Later; its past payments still count below

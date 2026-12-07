@@ -203,7 +203,7 @@ exports.reportService = {
             query.organizerId = filter.organizerId;
         }
         const events = await Event_1.Event.find(query)
-            .select('title schedule createdAt organizerId pricing status')
+            .select('title schedule createdAt organizerId pricing status invitationType payLater paymentRequest')
             .populate('organizerId', 'fullName email phone profile customRatePerInvitee')
             .sort({ 'schedule.start': -1 })
             .lean();

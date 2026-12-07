@@ -36,7 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.userService = void 0;
+exports.userService = exports.SAME_PASSWORD_MESSAGE = void 0;
 exports.staffVisibleToOrganizer = staffVisibleToOrganizer;
 const sms_service_1 = require("./sms.service");
 const organizerVerification_1 = require("../utils/organizerVerification");
@@ -145,6 +145,29 @@ async function auditStateChange(actor, target, active, via) {
         description: `${target.role === User_1.Role.SYSTEM_USER ? 'Staff member' : 'Account'} ${active ? 'activated' : 'deactivated'}`,
         metadata: { targetRole: target.role, from: !active, to: active, via }
     });
+}
+exports.SAME_PASSWORD_MESSAGE = 'This email address is already a system user for another organizer with this same password, so they could not sign in. Choose a different password.';
+/**
+ * One person may be a system user for several organizers, but sign-in tells the accounts apart only by the password. Refuse a password
+ * that another active system user with the same email already has, here, when the account is added or changed, instead of the person
+ * finding out at the sign-in screen. Removed (inactive) accounts do not count: sign-in ignores them.
+ */
+async function assertStaffPasswordNotShared(email, password, exceptId) {
+    if (!password)
+        return;
+    const others = await User_1.User.find({
+        email: String(email).toLowerCase().trim(),
+        role: User_1.Role.SYSTEM_USER,
+        isActive: { $ne: false },
+        ...(exceptId ? { _id: { $ne: exceptId } } : {})
+    });
+    if (!others.length)
+        return;
+    const { verifyPassword } = await Promise.resolve().then(() => __importStar(require('../utils/password')));
+    for (const other of others) {
+        if (other.passwordHash && (await verifyPassword(password, other.passwordHash)))
+            throw { statusCode: 409, message: exports.SAME_PASSWORD_MESSAGE };
+    }
 }
 async function reactivateStaff(existing, data, ownerId) {
     const phone = data.phone ? (0, whatsapp_service_1.normalizePhoneNumber)(data.phone) : undefined;
@@ -324,6 +347,7 @@ exports.userService = {
             // other accounts, and other organizers' staff, may share this email; the same organizer's own list shows a person once
             if (mine.some((u) => u.isActive !== false))
                 throw { statusCode: 400, message: 'This person is already one of your system users.' };
+            await assertStaffPasswordNotShared(data.email, data.password);
             const inactiveStaff = mine.find((u) => u.isActive === false);
             if (inactiveStaff) {
                 // A person the organizer removed earlier can be added again: the removed account comes back (with the new details), so an organizer
@@ -518,6 +542,11 @@ exports.userService = {
                 updatePayload['profile.invitationChannel'] = data.profile.invitationChannel;
             if (data.profile.logoKey !== undefined)
                 updatePayload['profile.logoKey'] = data.profile.logoKey;
+        }
+        if (target.role === User_1.Role.SYSTEM_USER && (data.password || updatePayload.email)) {
+            // the password the account will have after this change: the new one, or (when only the email changes) the one it has now
+            const kept = (0, tokenCipher_1.decryptToken)(target.tempPasswordCipher);
+            await assertStaffPasswordNotShared(updatePayload.email ?? target.email, data.password || kept, userId);
         }
         if (data.password) {
             const { hashPassword } = await Promise.resolve().then(() => __importStar(require('../utils/password')));

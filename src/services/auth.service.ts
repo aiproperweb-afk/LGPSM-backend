@@ -450,7 +450,10 @@ export const authService = {
       const matches = await verifyPassword(data.password, usable ? candidate.passwordHash! : UNKNOWN_ACCOUNT_HASH);
       return usable && matches ? candidate : null;
     }));
-    const authenticated = passwordMatches.filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
+    // a removed (inactive) account never opens, so it must not make another account ambiguous either
+    const authenticatedAll = passwordMatches.filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
+    const activeMatches = authenticatedAll.filter((candidate) => candidate.isActive !== false);
+    const authenticated = activeMatches;
     const roleMatches = data.role ? authenticated.filter((candidate) => candidate.role === data.role) : authenticated;
     const user = roleMatches.length === 1 ? roleMatches[0] : authenticated.length === 1 ? authenticated[0] : null;
 

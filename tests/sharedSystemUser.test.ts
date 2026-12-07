@@ -24,18 +24,23 @@ describe('a system user two organizers have added', () => {
   });
   afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
-  it('warns the second organizer, and explains a sign-in that matches both accounts', async () => {
+  it('refuses the same password for the second organizer, and warns them when the password differs', async () => {
     const one = await request.post('/api/users').set(first).send(person('SamePass123!'));
     expect(one.status).toBe(201);
     expect(one.body.notice).toBeUndefined();
 
-    const two = await request.post('/api/users').set(second).send(person('SamePass123!'));
+    // the same password is refused at once, rather than the person finding out at the sign-in screen
+    const same = await request.post('/api/users').set(second).send(person('SamePass123!'));
+    expect(same.status).toBe(409);
+    expect(same.body.message).toMatch(/different password/);
+
+    const two = await request.post('/api/users').set(second).send(person('OtherPass456!'));
     expect(two.status).toBe(201);
     expect(two.body.notice).toMatch(/already a system user added by another organizer/);
 
-    const both = await request.post('/api/auth/login').send({ email: 'door@shared.test', password: 'SamePass123!' });
-    expect(both.status).toBe(401);
-    expect(both.body.message).toMatch(/more than one organizer/);
+    // each password opens its own account
+    expect((await request.post('/api/auth/login').send({ email: 'door@shared.test', password: 'SamePass123!' })).status).toBe(200);
+    expect((await request.post('/api/auth/login').send({ email: 'door@shared.test', password: 'OtherPass456!' })).status).toBe(200);
 
     const wrong = await request.post('/api/auth/login').send({ email: 'door@shared.test', password: 'NotIt12345!' });
     expect(wrong.body.message).toBe('Invalid credentials or inactive account');
