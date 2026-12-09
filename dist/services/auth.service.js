@@ -14,6 +14,7 @@ const password_1 = require("../utils/password");
 const token_1 = require("../utils/token");
 const email_provider_1 = require("../utils/email.provider");
 const User_1 = require("../models/User");
+const organizerPhone_1 = require("./organizerPhone");
 const EmailVerification_1 = require("../models/EmailVerification");
 const accountSecurity_service_1 = require("./accountSecurity.service");
 const sms_service_1 = require("./sms.service");
@@ -131,6 +132,8 @@ exports.authService = {
             await user_repository_1.userRepository.deleteById(String(existingOrganizer._id));
             await emailVerification_repository_1.emailVerificationRepository.deleteByEmail(normalisedEmail);
         }
+        // one mobile number, one organizer account
+        await (0, organizerPhone_1.assertOrganizerPhoneFree)(data.phone, undefined, normalisedEmail);
         const hashedPassword = await (0, password_1.hashPassword)(data.password);
         // the mobile number has to be verified too, once the server can send text messages
         const verifyPhone = !!data.channel && !!data.phone && sms_service_1.smsService.isConfigured();
@@ -613,6 +616,8 @@ exports.authService = {
         const hashedPassword = await (0, password_1.hashPassword)(newPassword);
         await user_repository_1.userRepository.updateById(user._id.toString(), {
             passwordHash: hashedPassword,
+            // a password was chosen here, so email + password sign-in must work (Google-created accounts included)
+            authProvider: User_1.AuthProvider.LOCAL,
             // their own password now: the one set for them is no longer kept
             tempPasswordCipher: null,
             // the reset link went to the email address: using it proves the address belongs to this person

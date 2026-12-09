@@ -4,8 +4,9 @@ exports.verificationCodeSchema = exports.changeEmailSchema = exports.changePassw
 const zod_1 = require("zod");
 const User_1 = require("../models/User");
 const phone_validator_1 = require("./phone.validator");
+const text_1 = require("./text");
 exports.updateProfileSchema = zod_1.z.object({
-    fullName: zod_1.z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long').optional(),
+    fullName: (0, text_1.personNameSchema)(2, 120, 'Full name must be at least 2 characters', 'Full name is too long').optional(),
     phone: phone_validator_1.optionalPhoneSchema,
     // Keys become part of a database update path, so only plain names are accepted
     profile: zod_1.z.record(zod_1.z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/, 'Invalid profile field'), zod_1.z.any()).optional(),
@@ -27,8 +28,8 @@ exports.updateProfileSchema = zod_1.z.object({
     }
 });
 exports.createUserSchema = zod_1.z.object({
-    fullName: zod_1.z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long'),
-    email: zod_1.z.string().email('Invalid email address'),
+    fullName: (0, text_1.personNameSchema)(2, 120, 'Full name must be at least 2 characters', 'Full name is too long'),
+    email: zod_1.z.string().trim().toLowerCase().email('Invalid email address'),
     // Omit to have a password generated and emailed to the new account
     password: zod_1.z.string().min(8, 'Password must be at least 8 characters').optional(),
     phone: phone_validator_1.optionalPhoneSchema,
@@ -47,8 +48,8 @@ exports.createUserSchema = zod_1.z.object({
     }
 });
 exports.updateUserSchema = zod_1.z.object({
-    fullName: zod_1.z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long').optional(),
-    email: zod_1.z.string().email('Invalid email address').optional(),
+    fullName: (0, text_1.personNameSchema)(2, 120, 'Full name must be at least 2 characters', 'Full name is too long').optional(),
+    email: zod_1.z.string().trim().toLowerCase().email('Invalid email address').optional(),
     phone: phone_validator_1.optionalPhoneSchema,
     password: zod_1.z.string().min(8, 'Password must be at least 8 characters').optional(),
     isActive: zod_1.z.boolean().optional(),
@@ -65,7 +66,7 @@ exports.updateUserSchema = zod_1.z.object({
 });
 exports.changePasswordSchema = zod_1.z.object({
     currentPassword: zod_1.z.string().min(1, 'Current password is required'),
-    newPassword: zod_1.z.string().min(8, 'New password must be at least 8 characters')
+    newPassword: text_1.strongPasswordSchema
 }).strict();
 // Changing the sign-in email (step 1 and 2) and verifying the mobile number on the profile
 exports.changeEmailSchema = zod_1.z.object({ newEmail: zod_1.z.string().trim().toLowerCase().email('Enter a valid email address').max(150), password: zod_1.z.string().min(1, 'Enter your current password') }).strict();

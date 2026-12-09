@@ -368,6 +368,8 @@ describe('P0.3 — event cancellation lifecycle', () => {
       await Invitee.updateOne({ _id: guests.pending.inv._id }, { credentialRevokedAt: new Date() });
       expect((await scan(guests.pending.raw)).body.code).toBe('CREDENTIAL_REVOKED');
       expect((await scan(generateSecureToken())).body.code).toBe('INVALID_QR_TOKEN');
+      // "Only once": the pass that already entered is refused (with "No restriction" it could enter again)
+      await Session.updateOne({ _id: session._id }, { accessControl: AccessControl.ONLY_ONCE });
       expect((await scan(guests.accepted.raw)).body.code).toBe('ALREADY_CHECKED_IN');
     });
 

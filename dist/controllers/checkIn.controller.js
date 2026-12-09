@@ -22,6 +22,7 @@ const REFUSALS = {
     EVENT_ID_REQUIRED: { status: 400, error: 'Bad Request', message: 'eventId is required' },
     EVENT_MISMATCH: { status: 400, error: 'Bad Request', message: 'This QR pass is for a different event' },
     SESSION_REQUIRED: { status: 400, error: 'Bad Request', message: 'Choose a session before checking guests in. You are assigned to specific sessions.' },
+    SESSION_REQUIRED_MIXED: { status: 400, error: 'Bad Request', message: 'This event’s sessions have different entry rules (some allow re-entry, some only once). Choose a session before checking guests in.' },
     RSVP_DECLINED: { status: 400, error: 'Bad Request', message: 'This guest said they will not attend, so they cannot be checked in' },
     RSVP_PENDING: { status: 400, error: 'Bad Request', message: 'This guest has not answered the RSVP yet, and this event only lets in guests who said yes' },
     FORBIDDEN: { status: 403, error: 'Forbidden', message: 'You are not authorized for this event' },
@@ -69,7 +70,7 @@ function sendRefusal(res, error) {
     return false;
 }
 /** What the door is told: for a family pass, how many of its people are now in */
-const admissionMessage = (r) => (r?.guestCount ?? 1) > 1 ? `Check-in successful: ${r.admitted} of ${r.guestCount} guests in` : r?.reEntry ? 'Repeat entry allowed' : 'Check-in successful';
+const admissionMessage = (r) => (r?.guestCount ?? 1) > 1 && (r.admitted ?? 0) <= (r.guestCount ?? 1) ? `Check-in successful: ${r.admitted} of ${r.guestCount} guests in` : r?.reEntry ? 'Repeat entry allowed' : 'Check-in successful';
 exports.checkInController = {
     async scanCheckIn(req, res, next) {
         try {

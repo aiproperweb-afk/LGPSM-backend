@@ -9,8 +9,8 @@ const invalidNumber = '98765-43210';
 
 describe('phone input validation', () => {
   it.each([
-    ['registration', registerSchema, { fullName: 'Test User', email: 'test@example.com', password: 'password123', phone: invalidNumber }],
-    ['login', loginSchema, { phone: invalidNumber, password: 'password123' }],
+    ['registration', registerSchema, { fullName: 'Test User', email: 'test@example.com', password: 'Password@123', phone: invalidNumber }],
+    ['login', loginSchema, { phone: invalidNumber, password: 'Password@123' }],
     ['profile update', updateProfileSchema, { phone: invalidNumber }],
     ['user creation', createUserSchema, { fullName: 'Test User', email: 'test@example.com', role: Role.SYSTEM_USER, phone: invalidNumber }],
     ['user update', updateUserSchema, { phone: invalidNumber }],
@@ -26,7 +26,7 @@ describe('phone input validation', () => {
     expect(registerSchema.safeParse({
       fullName: 'Test User',
       email: 'test@example.com',
-      password: 'password123',
+      password: 'Password@123',
       phone: '9876543210',
     }).success).toBe(true);
   });

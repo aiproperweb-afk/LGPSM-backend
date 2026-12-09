@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import { InvitationStatus, RsvpStatus } from '../models/Invitee';
 import { optionalPhoneSchema } from './phone.validator';
+import { personNameSchema } from './text';
 import { MAX_GUESTS_PER_PASS } from '../utils/guestCount';
 
 const guestCount = z.number({ message: 'No of Guests must be a number' }).int('No of Guests must be a whole number').min(1, 'No of Guests must be at least 1').max(MAX_GUESTS_PER_PASS, `No of Guests can be at most ${MAX_GUESTS_PER_PASS}`).optional();
 
 export const createInviteeSchema = z.object({
   body: z.object({
-    name: z.string().trim().min(1, 'Name is required').max(100, 'Name must be 100 characters or less'),
+    name: personNameSchema(1, 100, 'Name is required', 'Name must be 100 characters or less'),
     email: z.string().trim().toLowerCase().email('Invalid email address').optional().or(z.literal('')),
     mobile: optionalPhoneSchema,
     companyName: z.string().trim().max(200, 'Company must be 200 characters or less').optional(),
@@ -28,7 +29,7 @@ export const createInviteeSchema = z.object({
 
 export const updateInviteeSchema = z.object({
   body: z.object({
-    name: z.string().trim().min(1).max(100).optional(),
+    name: personNameSchema(1, 100, 'Name is required', 'Name must be 100 characters or less').optional(),
     email: z.string().trim().toLowerCase().email('Invalid email address').optional().or(z.literal('')),
     mobile: optionalPhoneSchema,
     companyName: z.string().trim().max(200, 'Company must be 200 characters or less').optional(),

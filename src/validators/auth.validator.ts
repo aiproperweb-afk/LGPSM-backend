@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { optionalPhoneSchema } from './phone.validator';
+import { personNameSchema, strongPasswordSchema } from './text';
 
 // an Indian mobile number, with or without the country code or a leading 0
 const MOBILE = /^(?:91|0)?\d{10}$/;
@@ -8,13 +9,13 @@ const emailSchema = z.string().trim().toLowerCase().email('Invalid email format'
 export const sixDigitCodeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
 
 export const registerSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long'),
+  fullName: personNameSchema(2, 120, 'Full name must be at least 2 characters', 'Full name is too long'),
   email: z.string().trim().toLowerCase().email('Invalid email format'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: strongPasswordSchema,
   phone: optionalPhoneSchema,
   role: z.enum(['ADMIN', 'ORGANIZER', 'SYSTEM_USER']).optional(),
   organizationType: z.enum(['INDIVIDUAL', 'ORGANIZATION']).optional(),
-  organizationName: z.string().trim().max(150, 'Organization name is too long').optional(),
+  organizationName: z.string().transform((v) => v.replace(/\s+/g, ' ').trim()).pipe(z.string().max(150, 'Organization name is too long')).optional(),
   // How the organizer will send invitations (asked at signup); the send screen starts with this choice
   invitationChannel: z.enum(['EMAIL', 'WHATSAPP', 'BOTH']).optional(),
   // "web" or "app": a sign-up form where the mobile number is required (older app versions send neither)
@@ -49,14 +50,14 @@ export const refreshTokenSchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().email('Invalid email format'),
+  email: z.string().trim().toLowerCase().email('Invalid email format'),
   /** the portal asking, when an email is shared by several accounts (mobile app: SYSTEM_USER) */
   role: z.enum(['ADMIN', 'ORGANIZER', 'SYSTEM_USER']).optional(),
 });
 
 export const resetPasswordSchema = z.object({
   token: z.string().min(1, 'Reset token is required'),
-  newPassword: z.string().min(8, 'Password must be at least 8 characters'),
+  newPassword: strongPasswordSchema,
 });
 
 /** Validates the OTP submission from the verify-email page. */

@@ -3,19 +3,20 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.lostEmailSchema = exports.findAccountVerifySchema = exports.findAccountSchema = exports.changePendingPhoneSchema = exports.verifySignupPhoneSchema = exports.signupPhoneSchema = exports.googleAuthSchema = exports.verifyResetOtpSchema = exports.changePendingEmailSchema = exports.resendVerificationSchema = exports.verifyEmailSchema = exports.resetPasswordSchema = exports.forgotPasswordSchema = exports.refreshTokenSchema = exports.loginSchema = exports.registerSchema = exports.sixDigitCodeSchema = void 0;
 const zod_1 = require("zod");
 const phone_validator_1 = require("./phone.validator");
+const text_1 = require("./text");
 // an Indian mobile number, with or without the country code or a leading 0
 const MOBILE = /^(?:91|0)?\d{10}$/;
 const mobileSchema = zod_1.z.string().trim().regex(MOBILE, 'Enter your 10-digit mobile number');
 const emailSchema = zod_1.z.string().trim().toLowerCase().email('Invalid email format');
 exports.sixDigitCodeSchema = zod_1.z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
 exports.registerSchema = zod_1.z.object({
-    fullName: zod_1.z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long'),
+    fullName: (0, text_1.personNameSchema)(2, 120, 'Full name must be at least 2 characters', 'Full name is too long'),
     email: zod_1.z.string().trim().toLowerCase().email('Invalid email format'),
-    password: zod_1.z.string().min(8, 'Password must be at least 8 characters'),
+    password: text_1.strongPasswordSchema,
     phone: phone_validator_1.optionalPhoneSchema,
     role: zod_1.z.enum(['ADMIN', 'ORGANIZER', 'SYSTEM_USER']).optional(),
     organizationType: zod_1.z.enum(['INDIVIDUAL', 'ORGANIZATION']).optional(),
-    organizationName: zod_1.z.string().trim().max(150, 'Organization name is too long').optional(),
+    organizationName: zod_1.z.string().transform((v) => v.replace(/\s+/g, ' ').trim()).pipe(zod_1.z.string().max(150, 'Organization name is too long')).optional(),
     // How the organizer will send invitations (asked at signup); the send screen starts with this choice
     invitationChannel: zod_1.z.enum(['EMAIL', 'WHATSAPP', 'BOTH']).optional(),
     // "web" or "app": a sign-up form where the mobile number is required (older app versions send neither)
@@ -47,13 +48,13 @@ exports.refreshTokenSchema = zod_1.z.object({
     refreshToken: zod_1.z.string().min(1, 'Refresh token is required'),
 });
 exports.forgotPasswordSchema = zod_1.z.object({
-    email: zod_1.z.string().email('Invalid email format'),
+    email: zod_1.z.string().trim().toLowerCase().email('Invalid email format'),
     /** the portal asking, when an email is shared by several accounts (mobile app: SYSTEM_USER) */
     role: zod_1.z.enum(['ADMIN', 'ORGANIZER', 'SYSTEM_USER']).optional(),
 });
 exports.resetPasswordSchema = zod_1.z.object({
     token: zod_1.z.string().min(1, 'Reset token is required'),
-    newPassword: zod_1.z.string().min(8, 'Password must be at least 8 characters'),
+    newPassword: text_1.strongPasswordSchema,
 });
 /** Validates the OTP submission from the verify-email page. */
 exports.verifyEmailSchema = zod_1.z.object({

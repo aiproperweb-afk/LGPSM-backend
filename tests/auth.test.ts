@@ -67,7 +67,7 @@ describe('Registration', () => {
   it('creates an unverified account and returns pendingVerification=true', async () => {
     const res = await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'New Organizer', email: 'neworg@example.com', password: 'password123' });
+      .send({ fullName: 'New Organizer', email: 'neworg@example.com', password: 'Password@123' });
 
     expect(res.statusCode).toBe(201);
     expect(res.body.success).toBe(true);
@@ -88,7 +88,7 @@ describe('Registration', () => {
       .send({
         fullName: 'Rivu Chattopadhyay',
         email: 'orgsignup@example.com',
-        password: 'password123',
+        password: 'Password@123',
         phone: '9903107102',
         role: 'ORGANIZER',
         organizationType: 'ORGANIZATION',
@@ -109,7 +109,7 @@ describe('Registration', () => {
       .send({
         fullName: 'Organization User',
         email: 'missingorgname@example.com',
-        password: 'password123',
+        password: 'Password@123',
         organizationType: 'ORGANIZATION',
       });
 
@@ -136,7 +136,7 @@ describe('Registration', () => {
     );
     expect(res.body.errors.email._errors).toContain('Invalid email format');
     expect(res.body.errors.password._errors).toContain(
-      'Password must be at least 8 characters'
+      'Password must be at least 8 characters.'
     );
     expect(res.body.errors.phone._errors).toContain(
       'Enter a valid phone number (7–15 digits)'
@@ -158,7 +158,7 @@ describe('Registration', () => {
 
     const res = await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'SMTP Fail User', email: 'smtpfail@example.com', password: 'password123' });
+      .send({ fullName: 'SMTP Fail User', email: 'smtpfail@example.com', password: 'Password@123' });
 
     expect(res.statusCode).toBe(503);
     expect(res.body.success).toBe(false);
@@ -170,7 +170,7 @@ describe('Registration', () => {
     // Now registration with the same email succeeds on retry
     const retryRes = await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'SMTP Fail User', email: 'smtpfail@example.com', password: 'password123' });
+      .send({ fullName: 'SMTP Fail User', email: 'smtpfail@example.com', password: 'Password@123' });
 
     expect(retryRes.statusCode).toBe(201);
     expect(retryRes.body.data.pendingVerification).toBe(true);
@@ -179,7 +179,7 @@ describe('Registration', () => {
   it('a sign-up still waiting for its code is replaced by a new sign-up on the same email, never reported as "already registered"', async () => {
     const res = await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'New Organizer', email: 'NewOrg@example.com', password: 'password123' });
+      .send({ fullName: 'New Organizer', email: 'NewOrg@example.com', password: 'Password@123' });
 
     expect(res.statusCode).toBe(201);
     expect(res.body.code).toBeUndefined();
@@ -191,7 +191,7 @@ describe('Registration', () => {
   it('does not allow non-ORGANIZER self-registration', async () => {
     const res = await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'Admin User', email: 'adminself@example.com', password: 'password123', role: 'ADMIN' });
+      .send({ fullName: 'Admin User', email: 'adminself@example.com', password: 'Password@123', role: 'ADMIN' });
 
     expect(res.statusCode).toBe(403);
   });
@@ -203,7 +203,7 @@ describe('Login gate for unverified organizer', () => {
   it('blocks login with EMAIL_NOT_VERIFIED for an unverified organizer', async () => {
     const res = await request(app)
       .post('/api/auth/login')
-      .send({ email: 'neworg@example.com', password: 'password123' });
+      .send({ email: 'neworg@example.com', password: 'Password@123' });
 
     expect(res.statusCode).toBe(403);
     expect(res.body.message).toBe('EMAIL_NOT_VERIFIED');
@@ -216,7 +216,7 @@ describe('Email Verification', () => {
   it('locks verification after 5 incorrect attempts', async () => {
     await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'Attempts User', email: 'attempts@example.com', password: 'password123' });
+      .send({ fullName: 'Attempts User', email: 'attempts@example.com', password: 'Password@123' });
 
     for (let i = 0; i < 4; i++) {
       const res = await request(app)
@@ -262,7 +262,7 @@ describe('Email Verification', () => {
     // Re-register a fresh user whose OTP we can capture cleanly
     await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'Verify Me', email: 'verifyme@example.com', password: 'password123' });
+      .send({ fullName: 'Verify Me', email: 'verifyme@example.com', password: 'Password@123' });
 
     const otp = extractOtpFromLastEmail();
 
@@ -285,7 +285,7 @@ describe('Email Verification', () => {
   it('allows login after verification', async () => {
     const res = await request(app)
       .post('/api/auth/login')
-      .send({ email: 'verifyme@example.com', password: 'password123' });
+      .send({ email: 'verifyme@example.com', password: 'Password@123' });
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data.accessToken).toBeDefined();
@@ -297,7 +297,7 @@ describe('Email Verification', () => {
 
     const res = await request(app)
       .post('/api/auth/login')
-      .send({ email: 'verifyme@example.com', password: 'password123' });
+      .send({ email: 'verifyme@example.com', password: 'Password@123' });
 
     expect(res.statusCode).toBe(401);
     expect(res.body.message).toContain('inactive account');
@@ -309,7 +309,7 @@ describe('Email Verification', () => {
   it('rejects an expired OTP at the application layer', async () => {
     await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'Expire User', email: 'expire@example.com', password: 'password123' });
+      .send({ fullName: 'Expire User', email: 'expire@example.com', password: 'Password@123' });
 
     const otp = extractOtpFromLastEmail();
 
@@ -346,7 +346,7 @@ describe('Resend Verification', () => {
     // Register a fresh user
     await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'Resend User', email: 'resenduser@example.com', password: 'password123' });
+      .send({ fullName: 'Resend User', email: 'resenduser@example.com', password: 'Password@123' });
 
     const firstOtp = extractOtpFromLastEmail();
     mockSendEmail.mockClear();
@@ -392,7 +392,7 @@ describe('Resend Verification', () => {
   it('keeps the previous code valid when the resend email fails to send', async () => {
     await request(app)
       .post('/api/auth/register')
-      .send({ fullName: 'Resend SMTP Fail User', email: 'resendsmtpfail@example.com', password: 'password123' });
+      .send({ fullName: 'Resend SMTP Fail User', email: 'resendsmtpfail@example.com', password: 'Password@123' });
 
     const originalOtp = extractOtpFromLastEmail();
     mockSendEmail.mockClear();
@@ -436,7 +436,7 @@ describe('Token flow (verified organizer)', () => {
     // Use the verified account from the Email Verification describe block
     const login = await request(app)
       .post('/api/auth/login')
-      .send({ email: 'verifyme@example.com', password: 'password123' });
+      .send({ email: 'verifyme@example.com', password: 'Password@123' });
     expect(login.statusCode).toBe(200);
     userToken = login.body.data.accessToken;
     refreshToken = login.body.data.refreshToken;
@@ -460,7 +460,7 @@ describe('Token flow (verified organizer)', () => {
   it('rejects reuse of a refresh token that was already rotated away', async () => {
     const login = await request(app)
       .post('/api/auth/login')
-      .send({ email: 'verifyme@example.com', password: 'password123' });
+      .send({ email: 'verifyme@example.com', password: 'Password@123' });
     const firstRefreshToken = login.body.data.refreshToken;
 
     const firstRefresh = await request(app)

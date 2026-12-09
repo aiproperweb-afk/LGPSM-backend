@@ -174,20 +174,29 @@ exports.checkInService = {
         await this.validateInviteeEligibility(invitee, event);
         let session = null;
         let existing = null;
+        // "No restriction": the pass can be scanned again, for as long as the session (or the event) is open
+        let unlimited = false;
         if (sessionId) {
             session = await this.validateSessionAndRules(invitee, eventId, sessionId, now, event);
             existing = session._existingCheckIn;
+            unlimited = session.accessControl === Session_1.AccessControl.NO_RESTRICTION;
         }
         else {
+            // An entry without a session follows the sessions' own setting: all "No restriction" re-enters freely, all "Only once" counts the
+            // pass's guests; a mix of the two has no single rule, so the scan has to say which session it is for.
+            const settings = (await Session_1.Session.find({ eventId }).select('accessControl').lean()).map((x) => x.accessControl === Session_1.AccessControl.NO_RESTRICTION);
+            if (settings.length && settings.some(Boolean) && !settings.every(Boolean))
+                throw new Error('SESSION_REQUIRED_MIXED');
+            unlimited = settings.length > 0 && settings.every(Boolean);
             existing = await checkIn_repository_1.checkInRepository.findEventWideCheckIn(invitee._id.toString(), eventId);
-            if (existing && admittedOn(existing) >= (0, guestCount_1.guestLimit)(invitee))
+            if (existing && !unlimited && admittedOn(existing) >= (0, guestCount_1.guestLimit)(invitee))
                 throw guestLimitReached('DUPLICATE_CHECKIN', invitee, existing);
         }
         const qr = method === CheckIn_1.CheckInMethod.QR;
         const full = sessionId ? 'ONLY_ONCE_VIOLATION' : 'DUPLICATE_CHECKIN';
         // The pass already let someone in here: the next person of the same invitation is counted on that record
         if (existing)
-            return this.admitAnother({ actor, event, existing, invitee, session, now, qr, full });
+            return this.admitAnother({ actor, event, existing, invitee, session, now, qr, full, unlimited });
         let checkIn;
         try {
             checkIn = await this.commitAdmission(event, {
@@ -206,7 +215,7 @@ exports.checkInService = {
                     ? await checkIn_repository_1.checkInRepository.findByInviteeAndSession(invitee._id.toString(), String(sessionId))
                     : await checkIn_repository_1.checkInRepository.findEventWideCheckIn(invitee._id.toString(), eventId);
                 if (winner)
-                    return this.admitAnother({ actor, event, existing: winner, invitee, session, now, qr, full });
+                    return this.admitAnother({ actor, event, existing: winner, invitee, session, now, qr, full, unlimited });
             }
             throw e;
         }
@@ -440,7 +449,7 @@ exports.checkInService = {
         // A pass admits as many people as its "No of Guests", in each session, whatever the session's access control. Further people are
         // counted by the caller on the same attendance record, never as a second record.
         const existingSessionCheckIn = await checkIn_repository_1.checkInRepository.findByInviteeAndSession(invitee._id.toString(), sessionId);
-        if (existingSessionCheckIn && admittedOn(existingSessionCheckIn) >= (0, guestCount_1.guestLimit)(invitee)) {
+        if (existingSessionCheckIn && session.accessControl !== Session_1.AccessControl.NO_RESTRICTION && admittedOn(existingSessionCheckIn) >= (0, guestCount_1.guestLimit)(invitee)) {
             throw guestLimitReached('ONLY_ONCE_VIOLATION', invitee, existingSessionCheckIn);
         }
         // "Consider access session validation on other session access" is configured on the primary
@@ -456,11 +465,11 @@ exports.checkInService = {
     },
     /** One more person of the same invitation: counted on the existing record, never beyond the pass's number of guests */
     async admitAnother(args) {
-        const { actor, event, existing, invitee, session, now, qr, full } = args;
+        const { actor, event, existing, invitee, session, now, qr, full, unlimited } = args;
         const limit = (0, guestCount_1.guestLimit)(invitee);
         const updated = await this.gated(event, now, qr, {
             // the limit is part of the update's condition, so scans racing each other can never admit one person too many
-            write: (tx) => CheckIn_1.CheckIn.findOneAndUpdate({ _id: existing._id, $expr: { $lt: [{ $ifNull: ['$scanCount', 1] }, limit] } }, [{ $set: { scanCount: { $add: [{ $ifNull: ['$scanCount', 1] }, 1] }, lastScanAt: now } }], { new: true, session: tx }),
+            write: (tx) => CheckIn_1.CheckIn.findOneAndUpdate({ _id: existing._id, ...(unlimited ? {} : { $expr: { $lt: [{ $ifNull: ['$scanCount', 1] }, limit] } }) }, [{ $set: { scanCount: { $add: [{ $ifNull: ['$scanCount', 1] }, 1] }, lastScanAt: now } }], { new: true, session: tx }),
             undo: async (written) => { if (written)
                 await CheckIn_1.CheckIn.updateOne({ _id: existing._id }, { $inc: { scanCount: -1 } }); }
         });

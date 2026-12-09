@@ -3,11 +3,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.bulkDeleteInviteesSchema = exports.removeFromSessionSchema = exports.bulkUpdateSessionAccessSchema = exports.updateSessionAccessSchema = exports.updateInviteeSchema = exports.createInviteeSchema = void 0;
 const zod_1 = require("zod");
 const phone_validator_1 = require("./phone.validator");
+const text_1 = require("./text");
 const guestCount_1 = require("../utils/guestCount");
 const guestCount = zod_1.z.number({ message: 'No of Guests must be a number' }).int('No of Guests must be a whole number').min(1, 'No of Guests must be at least 1').max(guestCount_1.MAX_GUESTS_PER_PASS, `No of Guests can be at most ${guestCount_1.MAX_GUESTS_PER_PASS}`).optional();
 exports.createInviteeSchema = zod_1.z.object({
     body: zod_1.z.object({
-        name: zod_1.z.string().trim().min(1, 'Name is required').max(100, 'Name must be 100 characters or less'),
+        name: (0, text_1.personNameSchema)(1, 100, 'Name is required', 'Name must be 100 characters or less'),
         email: zod_1.z.string().trim().toLowerCase().email('Invalid email address').optional().or(zod_1.z.literal('')),
         mobile: phone_validator_1.optionalPhoneSchema,
         companyName: zod_1.z.string().trim().max(200, 'Company must be 200 characters or less').optional(),
@@ -27,7 +28,7 @@ exports.createInviteeSchema = zod_1.z.object({
 });
 exports.updateInviteeSchema = zod_1.z.object({
     body: zod_1.z.object({
-        name: zod_1.z.string().trim().min(1).max(100).optional(),
+        name: (0, text_1.personNameSchema)(1, 100, 'Name is required', 'Name must be 100 characters or less').optional(),
         email: zod_1.z.string().trim().toLowerCase().email('Invalid email address').optional().or(zod_1.z.literal('')),
         mobile: phone_validator_1.optionalPhoneSchema,
         companyName: zod_1.z.string().trim().max(200, 'Company must be 200 characters or less').optional(),

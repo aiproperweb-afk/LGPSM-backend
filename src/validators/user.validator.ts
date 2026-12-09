@@ -2,9 +2,10 @@ import { z } from 'zod';
 
 import { Role } from '../models/User';
 import { optionalPhoneSchema } from './phone.validator';
+import { personNameSchema, strongPasswordSchema } from './text';
 
 export const updateProfileSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long').optional(),
+  fullName: personNameSchema(2, 120, 'Full name must be at least 2 characters', 'Full name is too long').optional(),
   phone: optionalPhoneSchema,
   // Keys become part of a database update path, so only plain names are accepted
   profile: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/, 'Invalid profile field'), z.any()).optional(),
@@ -27,8 +28,8 @@ export const updateProfileSchema = z.object({
 });
 
 export const createUserSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long'),
-  email: z.string().email('Invalid email address'),
+  fullName: personNameSchema(2, 120, 'Full name must be at least 2 characters', 'Full name is too long'),
+  email: z.string().trim().toLowerCase().email('Invalid email address'),
   // Omit to have a password generated and emailed to the new account
   password: z.string().min(8, 'Password must be at least 8 characters').optional(),
   phone: optionalPhoneSchema,
@@ -48,8 +49,8 @@ export const createUserSchema = z.object({
 });
 
 export const updateUserSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long').optional(),
-  email: z.string().email('Invalid email address').optional(),
+  fullName: personNameSchema(2, 120, 'Full name must be at least 2 characters', 'Full name is too long').optional(),
+  email: z.string().trim().toLowerCase().email('Invalid email address').optional(),
   phone: optionalPhoneSchema,
   password: z.string().min(8, 'Password must be at least 8 characters').optional(),
   isActive: z.boolean().optional(),
@@ -67,7 +68,7 @@ export const updateUserSchema = z.object({
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
-  newPassword: z.string().min(8, 'New password must be at least 8 characters')
+  newPassword: strongPasswordSchema
 }).strict();
 
 // Changing the sign-in email (step 1 and 2) and verifying the mobile number on the profile

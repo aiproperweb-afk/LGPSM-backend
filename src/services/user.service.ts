@@ -1,4 +1,5 @@
 import { smsService } from './sms.service';
+import { assertOrganizerPhoneFree } from './organizerPhone';
 import { verificationPending } from '../utils/organizerVerification';
 import { auditLogService } from './auditLog.service';
 import { EmailVerification } from '../models/EmailVerification';
@@ -227,7 +228,10 @@ export const userService = {
     // a different number has not been proved yet
     if (payload.phone !== undefined) {
       const current = await userRepository.findById(userId);
-      if (current && (current.phone || '') !== payload.phone) payload.isPhoneVerified = false;
+      if (current && (current.phone || '') !== payload.phone) {
+        if (current.role === Role.ORGANIZER && payload.phone) await assertOrganizerPhoneFree(payload.phone, userId);
+        payload.isPhoneVerified = false;
+      }
     }
     const user = await userRepository.updateById(userId, payload);
     if (!user) {
@@ -327,6 +331,7 @@ export const userService = {
     }
 
     const phone = data.phone ? normalizePhoneNumber(data.phone) : undefined;
+    if (data.role === Role.ORGANIZER) await assertOrganizerPhoneFree(phone, undefined, String(data.email));
 
     const { hashPassword } = await import('../utils/password');
     const { AuthProvider } = await import('../models/User');
@@ -489,7 +494,10 @@ export const userService = {
     }
     if (data.phone !== undefined) {
       updatePayload.phone = normalizePhoneNumber(data.phone);
-      if (updatePayload.phone !== ((target as any).phone || '')) updatePayload.isPhoneVerified = false;
+      if (updatePayload.phone !== ((target as any).phone || '')) {
+        if (target.role === Role.ORGANIZER && updatePayload.phone) await assertOrganizerPhoneFree(updatePayload.phone, String((target as any)._id));
+        updatePayload.isPhoneVerified = false;
+      }
     }
     if (data.isActive !== undefined) {
       if (actor.role === Role.ADMIN) {

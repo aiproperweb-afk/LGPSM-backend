@@ -39,6 +39,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.userService = exports.SAME_PASSWORD_MESSAGE = void 0;
 exports.staffVisibleToOrganizer = staffVisibleToOrganizer;
 const sms_service_1 = require("./sms.service");
+const organizerPhone_1 = require("./organizerPhone");
 const organizerVerification_1 = require("../utils/organizerVerification");
 const auditLog_service_1 = require("./auditLog.service");
 const EmailVerification_1 = require("../models/EmailVerification");
@@ -261,8 +262,11 @@ exports.userService = {
         // a different number has not been proved yet
         if (payload.phone !== undefined) {
             const current = await user_repository_1.userRepository.findById(userId);
-            if (current && (current.phone || '') !== payload.phone)
+            if (current && (current.phone || '') !== payload.phone) {
+                if (current.role === User_1.Role.ORGANIZER && payload.phone)
+                    await (0, organizerPhone_1.assertOrganizerPhoneFree)(payload.phone, userId);
                 payload.isPhoneVerified = false;
+            }
         }
         const user = await user_repository_1.userRepository.updateById(userId, payload);
         if (!user) {
@@ -359,6 +363,8 @@ exports.userService = {
             }
         }
         const phone = data.phone ? (0, whatsapp_service_1.normalizePhoneNumber)(data.phone) : undefined;
+        if (data.role === User_1.Role.ORGANIZER)
+            await (0, organizerPhone_1.assertOrganizerPhoneFree)(phone, undefined, String(data.email));
         const { hashPassword } = await Promise.resolve().then(() => __importStar(require('../utils/password')));
         const { AuthProvider } = await Promise.resolve().then(() => __importStar(require('../models/User')));
         // No password given: generate one and email it with the login email (the person adding the account never sees it)
@@ -509,8 +515,11 @@ exports.userService = {
         }
         if (data.phone !== undefined) {
             updatePayload.phone = (0, whatsapp_service_1.normalizePhoneNumber)(data.phone);
-            if (updatePayload.phone !== (target.phone || ''))
+            if (updatePayload.phone !== (target.phone || '')) {
+                if (target.role === User_1.Role.ORGANIZER && updatePayload.phone)
+                    await (0, organizerPhone_1.assertOrganizerPhoneFree)(updatePayload.phone, String(target._id));
                 updatePayload.isPhoneVerified = false;
+            }
         }
         if (data.isActive !== undefined) {
             if (actor.role === User_1.Role.ADMIN) {

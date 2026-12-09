@@ -93,6 +93,7 @@ describe('check-in statuses stay consistent for the door staff, the organizer an
   });
 
   it('a second person on the same pass is a further entry, not a second attendee', async () => {
+    await Session.updateOne({ _id: s2._id }, { accessControl: AccessControl.ONLY_ONCE }); // "Only once" counts the pass's guests
     await Invitee.updateOne({ _id: D._id }, { guestCount: 2 });
     expect((await scan('d', s2._id)).status).toBe(201);
     expect((await scan('d', s2._id)).status).toBe(201);

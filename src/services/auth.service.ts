@@ -15,6 +15,7 @@ import {
 } from '../utils/token';
 import { sendEmail } from '../utils/email.provider';
 import { AuthProvider, Role } from '../models/User';
+import { assertOrganizerPhoneFree } from './organizerPhone';
 import { MAX_OTP_ATTEMPTS, OTP_EXPIRY_MINUTES } from '../models/EmailVerification';
 import { accountSecurityService } from './accountSecurity.service';
 import { smsService } from './sms.service';
@@ -170,6 +171,9 @@ export const authService = {
       await userRepository.deleteById(String(existingOrganizer._id));
       await emailVerificationRepository.deleteByEmail(normalisedEmail);
     }
+
+    // one mobile number, one organizer account
+    await assertOrganizerPhoneFree(data.phone, undefined, normalisedEmail);
 
     const hashedPassword = await hashPassword(data.password);
 
@@ -727,6 +731,8 @@ export const authService = {
     const hashedPassword = await hashPassword(newPassword);
     await userRepository.updateById((user as any)._id.toString(), {
       passwordHash: hashedPassword,
+      // a password was chosen here, so email + password sign-in must work (Google-created accounts included)
+      authProvider: AuthProvider.LOCAL,
       // their own password now: the one set for them is no longer kept
       tempPasswordCipher: null,
       // the reset link went to the email address: using it proves the address belongs to this person

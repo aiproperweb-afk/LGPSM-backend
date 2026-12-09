@@ -85,7 +85,7 @@ describe('P0.2 — admission windows and secure QR admission', () => {
   afterEach(() => jest.restoreAllMocks());
 
   // ───────────── a pass admits as many people as its "No of Guests", in each session ─────────────
-  describe.each([AccessControl.ONLY_ONCE, AccessControl.NO_RESTRICTION])('guest limit with %s', (accessControl) => {
+  describe.each([AccessControl.ONLY_ONCE])('guest limit with %s', (accessControl) => {
     beforeEach(async () => {
       await Session.updateMany({ eventId: event._id }, { accessControl });
       setNow(at(START, 60e3));
@@ -151,6 +151,29 @@ describe('P0.2 — admission windows and secure QR admission', () => {
       await CheckIn.collection.updateOne({ inviteeId: guest._id }, { $unset: { scanCount: 1 } });
       expect((await into(s1)).body.data).toMatchObject({ admitted: 2 });
       expect((await into(s1)).status).toBe(409);
+    });
+  });
+
+  // ───────────── "No restriction": the pass can be scanned again, only while the session is open ─────────────
+  describe('No restriction', () => {
+    beforeEach(() => setNow(at(START, 60e3)));
+    it('a session lets the same pass in again and again, but only that session', async () => {
+      await Session.updateOne({ _id: s1._id }, { accessControl: AccessControl.NO_RESTRICTION });
+      await Session.updateOne({ _id: s2._id }, { accessControl: AccessControl.ONLY_ONCE });
+      for (let i = 0; i < 4; i++) expect((await scan(guestToken, { sessionId: String(s1._id) })).status).toBe(201);
+      expect((await scan(guestToken, { sessionId: String(s2._id) })).status).toBe(201);
+      expect((await scan(guestToken, { sessionId: String(s2._id) })).status).toBe(409);
+      setNow(at(END, 60e3));
+      expect((await scan(guestToken, { sessionId: String(s1._id) })).status).not.toBe(201);
+    });
+    it('an entry without a session: all sessions free means re-entry, a mix asks for a session', async () => {
+      await Session.updateMany({ eventId: event._id }, { accessControl: AccessControl.NO_RESTRICTION });
+      expect((await scan(guestToken, {})).status).toBe(201);
+      expect((await scan(guestToken, {})).status).toBe(201);
+      await Session.updateOne({ _id: s2._id }, { accessControl: AccessControl.ONLY_ONCE });
+      const mixed = await scan(guestToken, {});
+      expect(mixed.status).toBe(400);
+      expect(mixed.body.code).toBe('SESSION_REQUIRED_MIXED');
     });
   });
 

@@ -180,7 +180,9 @@ describe('Phase 6 — Step 12: Check-in, Access Validation & Logs', () => {
         .set('Authorization', `Bearer ${organizerToken}`)
         .send({
           qrCode: rawToken1,
-          eventId: event1._id.toString()
+          eventId: event1._id.toString(),
+          // the sessions have different entry rules, so the scan says which session it is for
+          sessionId: session1._id.toString()
         });
 
       expect(res.statusCode).toBe(201);
@@ -284,7 +286,8 @@ describe('Phase 6 — Step 12: Check-in, Access Validation & Logs', () => {
         .set('Authorization', `Bearer ${organizerToken}`)
         .send({
           eventId: event1._id.toString(),
-          email: 'john@example.com'
+          email: 'john@example.com',
+          sessionId: session1._id.toString()
         });
 
       expect(res.statusCode).toBe(201);

@@ -44,15 +44,15 @@ const past = { schedule: { start: new Date(Date.now() - 3 * day), end: new Date(
 
 describe('invitation channel at signup', () => {
   it('is stored on the new organizer (Email & WhatsApp when not chosen), and rejected when unknown', async () => {
-    await request(app).post('/api/auth/register').send({ fullName: 'New One', email: 'n1@x.com', password: 'password123', invitationChannel: 'WHATSAPP' });
-    await request(app).post('/api/auth/register').send({ fullName: 'New Two', email: 'n2@x.com', password: 'password123' });
+    await request(app).post('/api/auth/register').send({ fullName: 'New One', email: 'n1@x.com', password: 'Password@123', invitationChannel: 'WHATSAPP' });
+    await request(app).post('/api/auth/register').send({ fullName: 'New Two', email: 'n2@x.com', password: 'Password@123' });
     expect((await User.findOne({ email: 'n1@x.com' }).lean() as any).profile.invitationChannel).toBe('WHATSAPP');
     expect((await User.findOne({ email: 'n2@x.com' }).lean() as any).profile.invitationChannel).toBe('BOTH');
-    expect((await request(app).post('/api/auth/register').send({ fullName: 'Bad', email: 'n3@x.com', password: 'password123', invitationChannel: 'SMS' })).status).toBe(400);
+    expect((await request(app).post('/api/auth/register').send({ fullName: 'Bad', email: 'n3@x.com', password: 'Password@123', invitationChannel: 'SMS' })).status).toBe(400);
   });
 
   it('an admin sets it when adding an organizer, and the event shows it to the send screen', async () => {
-    const res = await request(app).post('/api/users').set(auth(admin)).send({ fullName: 'Org C', email: 'c@x.com', password: 'password123', role: 'ORGANIZER', profile: { organizationName: 'C Co', invitationChannel: 'EMAIL' } });
+    const res = await request(app).post('/api/users').set(auth(admin)).send({ fullName: 'Org C', email: 'c@x.com', password: 'Password@123', role: 'ORGANIZER', profile: { organizationName: 'C Co', invitationChannel: 'EMAIL' } });
     expect(res.status).toBe(201);
     const c: any = await User.findOne({ email: 'c@x.com' }).lean();
     expect(c.profile.invitationChannel).toBe('EMAIL');
@@ -199,7 +199,7 @@ describe('one person can be an invitee and a system user', () => {
     const ev = await mkEvent(a);
     // invitee first, then the same person as staff
     expect((await request(app).post(`/api/v1/events/${ev._id}/invitees`).set(auth(a)).send({ name: 'Rima Sen', email: 'rima@x.com', mobile: '9876543210' })).status).toBe(201);
-    expect((await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Rima Sen', email: 'rima@x.com', phone: '9876543210', password: 'password123', role: 'SYSTEM_USER' })).status).toBe(201);
+    expect((await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Rima Sen', email: 'rima@x.com', phone: '9876543210', password: 'Password@123', role: 'SYSTEM_USER' })).status).toBe(201);
     // staff first, then the same person as a guest of another event
     const ev2 = await mkEvent(a);
     expect((await request(app).post(`/api/v1/events/${ev2._id}/invitees`).set(auth(a)).send({ name: 'Rima Sen', email: 'rima@x.com', mobile: '9876543210' })).status).toBe(201);
@@ -208,11 +208,11 @@ describe('one person can be an invitee and a system user', () => {
 
 describe('adding system users with shared contact details', () => {
   it('a deleted staff member can be added again by the organizer; the old account is reused, not "email already in use"', async () => {
-    const first = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Old Name', email: 'staff@x.com', phone: '9876500001', password: 'password123', role: 'SYSTEM_USER' });
+    const first = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Old Name', email: 'staff@x.com', phone: '9876500001', password: 'Password@123', role: 'SYSTEM_USER' });
     expect(first.status).toBe(201);
     expect((await request(app).delete(`/api/users/${first.body.data._id}`).set(auth(a))).status).toBe(200);
     expect((await User.findOne({ email: 'staff@x.com' }).lean() as any).isActive).toBe(false);
-    const again = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'New Name', email: 'staff@x.com', phone: '9876500002', password: 'password456', role: 'SYSTEM_USER' });
+    const again = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'New Name', email: 'staff@x.com', phone: '9876500002', password: 'Password@456', role: 'SYSTEM_USER' });
     expect(again.status).toBe(201);
     expect(String(again.body.data._id)).toBe(first.body.data._id);
     const u: any = await User.findOne({ email: 'staff@x.com' }).lean();
@@ -233,14 +233,14 @@ describe('adding system users with shared contact details', () => {
       fullName: 'Shared Staff',
       email: organizer.email,
       phone: '9876500003',
-      password: 'password123',
+      password: 'Password@123',
       role: 'SYSTEM_USER',
     });
     expect(first.status).toBe(201);
     const login = await request(app).post('/api/auth/login').send({
       email: organizer.email,
       phone: '9876500003',
-      password: 'password123',
+      password: 'Password@123',
       role: 'SYSTEM_USER',
     });
     expect(login.status).toBe(200);
@@ -250,7 +250,7 @@ describe('adding system users with shared contact details', () => {
       fullName: 'Another Shared Staff',
       email: organizer.email,
       phone: '9876500003',
-      password: 'password456',
+      password: 'Password@456',
       role: 'SYSTEM_USER',
     });
     expect(second.status).toBe(201);
@@ -274,18 +274,18 @@ describe('invitation email footer', () => {
 
 describe('an admin adding a system user', () => {
   it('must choose the organizer; the user then belongs to that organizer and shows in their list', async () => {
-    const without = await request(app).post('/api/users').set(auth(admin)).send({ fullName: 'No Org', email: 'noorg@x.com', phone: '9876500010', password: 'password123', role: 'SYSTEM_USER' });
+    const without = await request(app).post('/api/users').set(auth(admin)).send({ fullName: 'No Org', email: 'noorg@x.com', phone: '9876500010', password: 'Password@123', role: 'SYSTEM_USER' });
     expect(without.status).toBe(400);
     expect(without.body.code).toBe('ORGANIZER_REQUIRED');
     expect(await User.countDocuments({ email: 'noorg@x.com' })).toBe(0);
-    const ok = await request(app).post('/api/users').set(auth(admin)).send({ fullName: 'With Org', email: 'withorg@x.com', phone: '9876500011', password: 'password123', role: 'SYSTEM_USER', organizerId: String(a._id) });
+    const ok = await request(app).post('/api/users').set(auth(admin)).send({ fullName: 'With Org', email: 'withorg@x.com', phone: '9876500011', password: 'Password@123', role: 'SYSTEM_USER', organizerId: String(a._id) });
     expect(ok.status).toBe(201);
     const list = await request(app).get(`/api/users?role=SYSTEM_USER&organizerId=${a._id}`).set(auth(admin));
     expect(list.body.data.map((u: any) => u.email)).toContain('withorg@x.com');
     const otherList = await request(app).get(`/api/users?role=SYSTEM_USER&organizerId=${b._id}`).set(auth(admin));
     expect(otherList.body.data.map((u: any) => u.email)).not.toContain('withorg@x.com');
     // an organizer still adds staff for themselves without choosing anyone
-    expect((await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Own Staff', email: 'own@x.com', phone: '9876500012', password: 'password123', role: 'SYSTEM_USER' })).status).toBe(201);
+    expect((await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Own Staff', email: 'own@x.com', phone: '9876500012', password: 'Password@123', role: 'SYSTEM_USER' })).status).toBe(201);
   });
 });
 
@@ -294,15 +294,15 @@ describe('item 14: an invitee and a system user can be the same person', () => {
     const ev: any = await mkEvent(a);
     // guest first, then the same person as staff
     expect((await request(app).post(`/api/v1/events/${ev._id}/invitees`).set(auth(a)).send({ name: 'Chanchal Roy', email: 'chanchal@x.com', mobile: '9876500077' })).status).toBe(201);
-    const staff = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Chanchal Roy', email: 'chanchal@x.com', phone: '9876500077', password: 'password123', role: 'SYSTEM_USER' });
+    const staff = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Chanchal Roy', email: 'chanchal@x.com', phone: '9876500077', password: 'Password@123', role: 'SYSTEM_USER' });
     expect(staff.status).toBe(201);
     // staff first, then the same person as a guest
-    expect((await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Rina Das', email: 'rina@x.com', phone: '9876500078', password: 'password123', role: 'SYSTEM_USER' })).status).toBe(201);
+    expect((await request(app).post('/api/users').set(auth(a)).send({ fullName: 'Rina Das', email: 'rina@x.com', phone: '9876500078', password: 'Password@123', role: 'SYSTEM_USER' })).status).toBe(201);
     expect((await request(app).post(`/api/v1/events/${ev._id}/invitees`).set(auth(a)).send({ name: 'Rina Das', email: 'rina@x.com', mobile: '9876500078' })).status).toBe(201);
   });
 
   it('an email that signs in as an organizer can also be a system user: they are separate accounts, told apart at sign-in', async () => {
-    const res = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'B as staff', email: 'b@x.com', password: 'password123', role: 'SYSTEM_USER' });
+    const res = await request(app).post('/api/users').set(auth(a)).send({ fullName: 'B as staff', email: 'b@x.com', password: 'Password@123', role: 'SYSTEM_USER' });
     expect(res.status).toBe(201);
     expect(await User.countDocuments({ email: 'b@x.com' })).toBe(2);
   });
