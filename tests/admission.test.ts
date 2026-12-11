@@ -102,6 +102,20 @@ describe('P0.2 — admission windows and secure QR admission', () => {
       expect(await record(s1)).toHaveLength(1);
     });
 
+    it('the log keeps the name of a guest removed from the list after entering', async () => {
+      expect((await into(s1)).status).toBe(201);
+      await Invitee.updateOne({ _id: guest._id }, { archivedAt: new Date() });
+      const log = await request(app).get(`/api/v1/events/${event._id}/checkins`).set(auth(tOrg));
+      expect(log.body.data.map((r: any) => r.invitee?.name)).toContain('Guest One');
+    });
+
+    it('another staff member scanning the same guest in that session is refused too', async () => {
+      expect((await scan(guestToken, { sessionId: String(s1._id) }, tStaff)).status).toBe(201);
+      const other = await scan(guestToken, { sessionId: String(s1._id) }, tOrg);
+      expect(other.status).toBe(409);
+      expect(other.body.code).toBe('ONLY_ONCE_VIOLATION');
+    });
+
     it('a family of three: three scans enter and are counted on one record, the fourth is refused', async () => {
       await family(3);
       for (let i = 1; i <= 3; i++) {

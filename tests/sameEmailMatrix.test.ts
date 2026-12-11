@@ -76,12 +76,11 @@ describe('system user and invitee: the same person can be both', () => {
 });
 
 describe('two accounts MAY share an email (the shared-email rules are tested in sharedEmailAccounts.test.ts)', () => {
-  it('a system user can share an email with an organizer and with another organizer\'s system user (not with an admin)', async () => {
+  it('a system user can share an email with an organizer, but belongs to one organizer at a time (never an admin\'s email)', async () => {
     expect((await addStaff(orgA, { fullName: 'Shared', email: 'b@x.com' })).status).toBe(201);
     expect((await addStaff(orgA, { fullName: 'Shared', email: 'admin@x.com' })).status).toBe(400); // an administrator's email is never shared
     expect((await addStaff(orgA, { fullName: 'Staff One', email: 's1@x.com' })).status).toBe(201);
-    expect((await addStaff(orgB, { fullName: 'Staff One', email: 'S1@x.com' })).status).toBe(409); // same password as orgA's: refused
-    expect((await addStaff(orgB, { fullName: 'Staff One', email: 'S1@x.com', password: 'differentPass456' })).status).toBe(201);
+    expect((await addStaff(orgB, { fullName: 'Staff One', email: 'S1@x.com', password: 'differentPass456' })).status).toBe(409);
     // the same organizer still lists a person once
     const again = await addStaff(orgA, { fullName: 'Staff One', email: 's1@x.com' });
     expect(again.status).toBe(400); expect(again.body.message).toBe('This person is already one of your system users.');

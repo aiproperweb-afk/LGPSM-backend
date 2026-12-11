@@ -18,6 +18,16 @@ import { credentialService } from './credential.service';
 // The page takes the card's own shape and pixel size (never a fixed paper size, which would stretch it): 1 px = 72/256 pt, i.e. 256 dpi,
 // so the QR code and text stay sharp for print.
 const PT_PER_PX = 72 / 256;
+
+/** The printed card: 9 cm wide by 14 cm high (in PDF points, 72 to the inch) */
+export const PRINT_PAGE = { width: (90 / 25.4) * 72, height: (140 / 25.4) * 72 };
+
+/** The card's outermost pixels on one side, stretched later into the margin the 9 × 14 shape leaves, so the background simply continues */
+async function edgeStrip(image: Buffer, side: 'top' | 'bottom' | 'left' | 'right', width: number, height: number): Promise<Buffer> {
+  const across = side === 'top' || side === 'bottom';
+  const area = { left: side === 'right' ? width - 2 : 0, top: side === 'bottom' ? height - 2 : 0, width: across ? width : 2, height: across ? 2 : height };
+  return sharp(image).extract(area).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
+}
 const RENDER_AT_A_TIME = 3;
 
 export const fail = (statusCode: number, message: string, code?: string) => Object.assign(new Error(message), { statusCode, code, message });
@@ -127,11 +137,32 @@ export async function writePartZip(actor: Actor, event: any, guests: any[], firs
     pdf.setTitle(`${event.title}: ${g.name}`);
     pdf.setCreator('EventQRapp');
     const img = await pdf.embedJpg(jpg);
-    // the page keeps the full card's size whichever resolution the picture has
-    const pageW = (pxW / scale) * PT_PER_PX;
-    const pageH = (pxH / scale) * PT_PER_PX;
-    const page = pdf.addPage([pageW, pageH]);
-    page.drawImage(img, { x: 0, y: 0, width: pageW, height: pageH });
+    if (format === 'WEB_PDF') {
+      // the screen copy keeps the card's own shape
+      const pageW = (pxW / scale) * PT_PER_PX;
+      const pageH = (pxH / scale) * PT_PER_PX;
+      pdf.addPage([pageW, pageH]).drawImage(img, { x: 0, y: 0, width: pageW, height: pageH });
+    } else {
+      // print: always 9 × 14 cm. The whole card is fitted inside (never stretched or cut), and any margin continues the card's own edge.
+      const { width: pageW, height: pageH } = PRINT_PAGE;
+      const fit = Math.min(pageW / pxW, pageH / pxH);
+      const w = pxW * fit;
+      const h = pxH * fit;
+      const x = (pageW - w) / 2;
+      const y = (pageH - h) / 2;
+      const page = pdf.addPage([pageW, pageH]);
+      const margin = async (side: 'top' | 'bottom' | 'left' | 'right', box: { x: number; y: number; width: number; height: number }) =>
+        page.drawImage(await pdf.embedJpg(await edgeStrip(jpg, side, pxW, pxH)), box);
+      if (y > 0.5) {
+        await margin('top', { x: 0, y: pageH - y - 1, width: pageW, height: y + 1 });
+        await margin('bottom', { x: 0, y: 0, width: pageW, height: y + 1 });
+      }
+      if (x > 0.5) {
+        await margin('left', { x: 0, y: 0, width: x + 1, height: pageH });
+        await margin('right', { x: pageW - x - 1, y: 0, width: x + 1, height: pageH });
+      }
+      page.drawImage(img, { x, y, width: w, height: h });
+    }
     return Buffer.from(await pdf.save());
   };
 

@@ -36,7 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.userService = exports.SAME_PASSWORD_MESSAGE = void 0;
+exports.userService = exports.STAFF_ELSEWHERE_MESSAGE = exports.SAME_PASSWORD_MESSAGE = void 0;
 exports.staffVisibleToOrganizer = staffVisibleToOrganizer;
 const sms_service_1 = require("./sms.service");
 const organizerPhone_1 = require("./organizerPhone");
@@ -169,6 +169,22 @@ async function assertStaffPasswordNotShared(email, password, exceptId) {
         if (other.passwordHash && (await verifyPassword(password, other.passwordHash)))
             throw { statusCode: 409, message: exports.SAME_PASSWORD_MESSAGE };
     }
+}
+exports.STAFF_ELSEWHERE_MESSAGE = 'This email address is already a system user of another organizer, so it cannot be added here. Use a different email address.';
+/**
+ * A person is the system user of one organizer at a time. While another organizer's account for this email is active, it cannot be added,
+ * moved to this email or switched back on. Removed (inactive) accounts do not count, so someone one organizer removed can join another.
+ */
+async function assertStaffNotElsewhere(email, ownerId, exceptId) {
+    const elsewhere = await User_1.User.exists({
+        email: String(email).toLowerCase().trim(),
+        role: User_1.Role.SYSTEM_USER,
+        isActive: { $ne: false },
+        createdBy: { $ne: ownerId },
+        ...(exceptId ? { _id: { $ne: exceptId } } : {})
+    });
+    if (elsewhere)
+        throw { statusCode: 409, code: 'STAFF_BELONGS_TO_ANOTHER_ORGANIZER', message: exports.STAFF_ELSEWHERE_MESSAGE };
 }
 async function reactivateStaff(existing, data, ownerId) {
     const phone = data.phone ? (0, whatsapp_service_1.normalizePhoneNumber)(data.phone) : undefined;
@@ -348,9 +364,10 @@ exports.userService = {
         // accounts may share an email or phone number.
         if (data.role === User_1.Role.SYSTEM_USER) {
             const mine = await User_1.User.find({ email: String(data.email).toLowerCase().trim(), role: User_1.Role.SYSTEM_USER, createdBy: ownerId });
-            // other accounts, and other organizers' staff, may share this email; the same organizer's own list shows a person once
+            // the same organizer's own list shows a person once; another organizer's active system user cannot be added at all
             if (mine.some((u) => u.isActive !== false))
                 throw { statusCode: 400, message: 'This person is already one of your system users.' };
+            await assertStaffNotElsewhere(data.email, ownerId);
             await assertStaffPasswordNotShared(data.email, data.password);
             const inactiveStaff = mine.find((u) => u.isActive === false);
             if (inactiveStaff) {
@@ -394,17 +411,6 @@ exports.userService = {
             }
         }
         return user;
-    },
-    /**
-     * Said to whoever has just added a system user whose email another organizer's system user already has. The add is allowed (one person
-     * may work for several organizers), but they must have a different password for each, or signing in cannot tell the accounts apart.
-     * The other organizer is not named.
-     */
-    async sharedStaffNotice(user) {
-        const other = await User_1.User.exists({ _id: { $ne: user._id }, email: String(user.email).toLowerCase().trim(), role: User_1.Role.SYSTEM_USER, isActive: { $ne: false } });
-        return other
-            ? 'This email address is already a system user added by another organizer. Make sure the password for this account is different from their other one, otherwise they will not be able to sign in.'
-            : null;
     },
     async getUsers(actor, role, includeInactive = false, options = {}) {
         const query = includeInactive && actor.role === User_1.Role.ADMIN ? {} : { isActive: true };
@@ -551,6 +557,13 @@ exports.userService = {
                 updatePayload['profile.invitationChannel'] = data.profile.invitationChannel;
             if (data.profile.logoKey !== undefined)
                 updatePayload['profile.logoKey'] = data.profile.logoKey;
+        }
+        if (target.role === User_1.Role.SYSTEM_USER) {
+            // checked only when this change would give the account a new email or switch it back on: pairs that already exist keep working
+            const newEmail = updatePayload.email !== undefined && String(updatePayload.email).toLowerCase().trim() !== String(target.email).toLowerCase();
+            const switchedOn = updatePayload.isActive === true && target.isActive === false;
+            if (newEmail || switchedOn)
+                await assertStaffNotElsewhere(updatePayload.email ?? target.email, target.createdBy, userId);
         }
         if (target.role === User_1.Role.SYSTEM_USER && (data.password || updatePayload.email)) {
             // the password the account will have after this change: the new one, or (when only the email changes) the one it has now

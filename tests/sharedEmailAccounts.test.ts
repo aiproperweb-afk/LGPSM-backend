@@ -49,15 +49,12 @@ beforeEach(async () => {
 });
 
 describe('creating accounts that share an email', () => {
-  it("an organizer can be added as their own (or another organizer's) system user, and an admin can add them for an organizer", async () => {
+  it("an organizer can be added as a system user, by one organizer at a time, also when an admin adds them", async () => {
     expect((await addStaff(orgA, { email: SHARED })).status).toBe(201);
-    // the same email with the same password as another organizer's system user is refused at once (sign-in could not tell them apart)
-    const same = await addStaff(orgB, { email: SHARED });
-    expect(same.status).toBe(409); expect(same.body.message).toMatch(/different password/);
-    expect((await addStaff(orgB, { email: SHARED, password: 'OtherStaffPw2!' })).status).toBe(201);
-    const orgC = await User.create({ fullName: 'Third Organizer', email: 'c@x.com', passwordHash: await hashPassword(ORG_PW), role: Role.ORGANIZER, isActive: true, isEmailVerified: true });
-    expect((await addStaff(admin, { email: SHARED, organizerId: String(orgC._id), password: 'ThirdStaffPw3!' })).status).toBe(201);
-    expect((await User.find({ email: SHARED }).lean()).map((u: any) => u.role).sort()).toEqual(['ORGANIZER', 'SYSTEM_USER', 'SYSTEM_USER', 'SYSTEM_USER']);
+    const other = await addStaff(orgB, { email: SHARED, password: 'OtherStaffPw2!' });
+    expect(other.status).toBe(409); expect(other.body.message).toMatch(/another organizer/);
+    expect((await addStaff(admin, { email: SHARED, organizerId: String(orgB._id), password: 'ThirdStaffPw3!' })).status).toBe(409);
+    expect((await User.find({ email: SHARED }).lean()).map((u: any) => u.role).sort()).toEqual(['ORGANIZER', 'SYSTEM_USER']);
   });
   it('a system user can be added as an organizer (by an admin, and by signing up), with their own password', async () => {
     await addStaff(orgB, { email: 'staff@x.com' });
@@ -312,9 +309,8 @@ describe('an organizer who is also a system user (and the reverse): the same eve
     const samStaff2 = (await addStaff(admin, { email: SHARED, organizerId: String(orgA._id), fullName: 'Sam Again' }));
     expect(samStaff2.status).toBe(400); // already one of Sam's system users: listed once
     expect(await SystemUserAssignment.countDocuments({ eventId: eventA._id, userId: samStaff._id })).toBe(1);
-    // and they can be assigned to someone else's event too, by that organizer
-    const forB = (await addStaff(orgB, { email: SHARED, fullName: 'Sam For B', password: 'OtherStaffPw2!' })).body.data;
-    expect((await assign(orgB, eventB, forB._id)).status).toBe(201);
+    // another organizer cannot add the same person while they are Sam's system user
+    expect((await addStaff(orgB, { email: SHARED, fullName: 'Sam For B', password: 'OtherStaffPw2!' })).status).toBe(409);
   });
   it('the organizer account itself can be assigned to an event they run, by themselves or by an admin', async () => {
     expect((await assign(orgA, eventA, String(orgA._id))).status).toBe(201);
@@ -474,9 +470,9 @@ describe("an administrator's email is never shared", () => {
     expect((await edit(admin, String(admin._id), SHARED)).status).toBe(409);
     expect((await User.findById(admin._id))!.email).toBe(ADMIN_EMAIL);
   });
-  it('an organizer and a system user still share an email freely (only the admin is excluded)', async () => {
+  it('an organizer and a system user still share an email; a second organizer cannot add the same system user', async () => {
     expect((await addStaff(orgA, { email: SHARED })).status).toBe(201);
-    expect((await addStaff(orgB, { email: SHARED, fullName: 'Another', password: 'OtherStaffPw2!' })).status).toBe(201);
-    expect(await User.countDocuments({ email: SHARED })).toBe(3);
+    expect((await addStaff(orgB, { email: SHARED, fullName: 'Another', password: 'OtherStaffPw2!' })).status).toBe(409);
+    expect(await User.countDocuments({ email: SHARED })).toBe(2);
   });
 });

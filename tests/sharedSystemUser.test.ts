@@ -5,11 +5,11 @@ import app from '../src/app';
 import { User, Role } from '../src/models/User';
 import { generateAccessToken } from '../src/utils/token';
 
-// One person may be a system user for two organizers; the second organizer is told, and a shared password is explained at sign-in.
+// A person is the system user of one organizer at a time.
 const request = supertest(app);
 jest.setTimeout(60_000);
 
-describe('a system user two organizers have added', () => {
+describe('a system user another organizer already has', () => {
   let mongo: MongoMemoryServer; let first: { Authorization: string }, second: { Authorization: string };
   const person = (password: string) => ({ fullName: 'Door Person', email: 'door@shared.test', password, role: 'SYSTEM_USER' });
 
@@ -24,24 +24,14 @@ describe('a system user two organizers have added', () => {
   });
   afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
-  it('refuses the same password for the second organizer, and warns them when the password differs', async () => {
-    const one = await request.post('/api/users').set(first).send(person('SamePass123!'));
-    expect(one.status).toBe(201);
-    expect(one.body.notice).toBeUndefined();
-
-    // the same password is refused at once, rather than the person finding out at the sign-in screen
-    const same = await request.post('/api/users').set(second).send(person('SamePass123!'));
-    expect(same.status).toBe(409);
-    expect(same.body.message).toMatch(/different password/);
-
-    const two = await request.post('/api/users').set(second).send(person('OtherPass456!'));
-    expect(two.status).toBe(201);
-    expect(two.body.notice).toMatch(/already a system user added by another organizer/);
-
-    // each password opens its own account
+  it('cannot be added, whatever the password; the first account keeps working', async () => {
+    expect((await request.post('/api/users').set(first).send(person('SamePass123!'))).status).toBe(201);
+    for (const password of ['SamePass123!', 'OtherPass456!']) {
+      const res = await request.post('/api/users').set(second).send(person(password));
+      expect(res.status).toBe(409);
+      expect(res.body.message).toMatch(/already a system user of another organizer/);
+    }
     expect((await request.post('/api/auth/login').send({ email: 'door@shared.test', password: 'SamePass123!' })).status).toBe(200);
-    expect((await request.post('/api/auth/login').send({ email: 'door@shared.test', password: 'OtherPass456!' })).status).toBe(200);
-
     const wrong = await request.post('/api/auth/login').send({ email: 'door@shared.test', password: 'NotIt12345!' });
     expect(wrong.body.message).toBe('Invalid credentials or inactive account');
   });

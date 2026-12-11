@@ -1,6 +1,6 @@
 /**
- * One person added as a system user by two organizers: sign-in tells the accounts apart only by the password. A shared password is
- * refused when the account is added or changed, and a removed (inactive) account never makes sign-in ambiguous. Mail is mocked.
+ * Two organizers can no longer add the same system user, but pairs made before that rule exist: sign-in tells them apart only by the
+ * password, a shared password is refused on change, and a removed (inactive) account never makes sign-in ambiguous. Mail is mocked.
  */
 import request from 'supertest';
 import mongoose from 'mongoose';
@@ -27,21 +27,16 @@ beforeEach(async () => {
 });
 
 describe('a system user shared by two organizers', () => {
-  it('the second organizer cannot give the same password; a different one works and both sign in', async () => {
+  it('a second organizer cannot add the person at all', async () => {
     expect((await addStaff(orgA, { password: 'sayan123' })).status).toBe(201);
-    const same = await addStaff(orgB, { password: 'sayan123' });
-    expect(same.status).toBe(409);
-    expect(same.body.message).toMatch(/different password/);
-    expect((await addStaff(orgB, { password: 'sayan456' })).status).toBe(201);
-    expect((await login({ email: 'sayan@x.com', password: 'sayan123', role: 'SYSTEM_USER' })).status).toBe(200);
-    expect((await login({ email: 'sayan@x.com', password: 'sayan456', role: 'SYSTEM_USER' })).status).toBe(200);
+    expect((await addStaff(orgB, { password: 'sayan456' })).status).toBe(409);
   });
 
-  it('changing a password to the one the other account has is refused', async () => {
-    await addStaff(orgA, { password: 'sayan123' });
-    const b = (await addStaff(orgB, { password: 'sayan456' })).body.data;
-    const res = await request(app).patch(`/api/users/${b._id}`).set(auth(orgB)).send({ password: 'sayan123' });
-    expect(res.status).toBe(409);
+  it('an existing pair: changing a password to the one the other account has is refused, other edits still save', async () => {
+    await User.create({ fullName: 'Sayan', email: 'sayan@x.com', passwordHash: await hashPassword('sayan123'), role: Role.SYSTEM_USER, isActive: true, createdBy: orgA._id });
+    const b = await User.create({ fullName: 'Sayan', email: 'sayan@x.com', passwordHash: await hashPassword('sayan456'), role: Role.SYSTEM_USER, isActive: true, createdBy: orgB._id });
+    expect((await request(app).patch(`/api/users/${b._id}`).set(auth(orgB)).send({ password: 'sayan123' })).status).toBe(409);
+    expect((await request(app).patch(`/api/users/${b._id}`).set(auth(orgB)).send({ fullName: 'Sayan Das', email: 'sayan@x.com' })).status).toBe(200);
   });
 
   it('after one of two same-password accounts is removed, the other signs in (it used to stay blocked)', async () => {

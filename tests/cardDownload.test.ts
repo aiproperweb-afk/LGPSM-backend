@@ -87,6 +87,25 @@ describe('printable card download', () => {
     expect(entries(one.body as Buffer)).toEqual(['0001-Guest-1.pdf', '0002-Guest-2.pdf', '0003-Guest-3.pdf', '0004-Guest-4.pdf', '0005-Guest-5.pdf']);
     expect((one.body as Buffer).includes(Buffer.from('%PDF-1.7'))).toBe(true);
 
+    // the print PDF is a 9 cm × 14 cm page, whatever shape the card design is
+    const { PDFDocument } = require('pdf-lib');
+    const first: Buffer = await new Promise((resolve, reject) => {
+      require('yauzl').fromBuffer(one.body as Buffer, { lazyEntries: true }, (err: any, zip: any) => {
+        if (err) return reject(err);
+        zip.on('entry', (entry: any) => zip.openReadStream(entry, (e: any, stream: any) => {
+          if (e) return reject(e);
+          const chunks: Buffer[] = [];
+          stream.on('data', (c: Buffer) => chunks.push(c));
+          stream.on('end', () => resolve(Buffer.concat(chunks)));
+        }));
+        zip.readEntry();
+      });
+    });
+    require('fs').writeFileSync(process.env.CARD_SAMPLE || require('os').devNull, first);
+    const { width, height } = (await PDFDocument.load(first)).getPage(0).getSize();
+    expect((width / 72) * 2.54).toBeCloseTo(9, 2);
+    expect((height / 72) * 2.54).toBeCloseTo(14, 2);
+
     // every guest got an entry pass, but nobody was marked as invited
     const after: any[] = await Invitee.find({ eventId: ev._id }).select('+qrTokenCipher');
     expect(after.every((g) => g.qrTokenHash && g.invitationStatus === 'PENDING')).toBe(true);

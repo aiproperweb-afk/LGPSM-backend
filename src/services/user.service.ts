@@ -140,6 +140,23 @@ async function assertStaffPasswordNotShared(email: string, password: string | nu
   }
 }
 
+export const STAFF_ELSEWHERE_MESSAGE = 'This email address is already a system user of another organizer, so it cannot be added here. Use a different email address.';
+
+/**
+ * A person is the system user of one organizer at a time. While another organizer's account for this email is active, it cannot be added,
+ * moved to this email or switched back on. Removed (inactive) accounts do not count, so someone one organizer removed can join another.
+ */
+async function assertStaffNotElsewhere(email: string, ownerId: unknown, exceptId?: unknown) {
+  const elsewhere = await User.exists({
+    email: String(email).toLowerCase().trim(),
+    role: Role.SYSTEM_USER,
+    isActive: { $ne: false },
+    createdBy: { $ne: ownerId },
+    ...(exceptId ? { _id: { $ne: exceptId } } : {})
+  });
+  if (elsewhere) throw { statusCode: 409, code: 'STAFF_BELONGS_TO_ANOTHER_ORGANIZER', message: STAFF_ELSEWHERE_MESSAGE };
+}
+
 async function reactivateStaff(existing: any, data: any, ownerId: string) {
   const phone = data.phone ? normalizePhoneNumber(data.phone) : undefined;
   const { hashPassword } = await import('../utils/password');
@@ -316,8 +333,9 @@ export const userService = {
     // accounts may share an email or phone number.
     if (data.role === Role.SYSTEM_USER) {
       const mine: any[] = await User.find({ email: String(data.email).toLowerCase().trim(), role: Role.SYSTEM_USER, createdBy: ownerId });
-      // other accounts, and other organizers' staff, may share this email; the same organizer's own list shows a person once
+      // the same organizer's own list shows a person once; another organizer's active system user cannot be added at all
       if (mine.some((u) => u.isActive !== false)) throw { statusCode: 400, message: 'This person is already one of your system users.' };
+      await assertStaffNotElsewhere(data.email, ownerId);
       await assertStaffPasswordNotShared(data.email, data.password);
       const inactiveStaff = mine.find((u) => u.isActive === false);
       if (inactiveStaff) {
@@ -364,18 +382,6 @@ export const userService = {
     }
 
     return user;
-  },
-
-  /**
-   * Said to whoever has just added a system user whose email another organizer's system user already has. The add is allowed (one person
-   * may work for several organizers), but they must have a different password for each, or signing in cannot tell the accounts apart.
-   * The other organizer is not named.
-   */
-  async sharedStaffNotice(user: { _id: unknown; email: string }): Promise<string | null> {
-    const other = await User.exists({ _id: { $ne: user._id }, email: String(user.email).toLowerCase().trim(), role: Role.SYSTEM_USER, isActive: { $ne: false } });
-    return other
-      ? 'This email address is already a system user added by another organizer. Make sure the password for this account is different from their other one, otherwise they will not be able to sign in.'
-      : null;
   },
 
   async getUsers(
@@ -521,6 +527,12 @@ export const userService = {
       if ((data.profile as any).organizationType === 'INDIVIDUAL') updatePayload['profile.organizationName'] = '';
       if ((data.profile as any).invitationChannel !== undefined) updatePayload['profile.invitationChannel'] = (data.profile as any).invitationChannel;
       if (data.profile.logoKey !== undefined) updatePayload['profile.logoKey'] = data.profile.logoKey;
+    }
+    if (target.role === Role.SYSTEM_USER) {
+      // checked only when this change would give the account a new email or switch it back on: pairs that already exist keep working
+      const newEmail = updatePayload.email !== undefined && String(updatePayload.email).toLowerCase().trim() !== String(target.email).toLowerCase();
+      const switchedOn = updatePayload.isActive === true && (target as any).isActive === false;
+      if (newEmail || switchedOn) await assertStaffNotElsewhere(updatePayload.email ?? target.email, (target as any).createdBy, userId);
     }
     if (target.role === Role.SYSTEM_USER && (data.password || updatePayload.email)) {
       // the password the account will have after this change: the new one, or (when only the email changes) the one it has now

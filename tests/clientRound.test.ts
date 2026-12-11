@@ -220,7 +220,7 @@ describe('adding system users with shared contact details', () => {
     expect(u.fullName).toBe('New Name');
     expect(await User.countDocuments({ email: 'staff@x.com' })).toBe(1);
   });
-  it('allows different accounts, including an organizer and staff, to share email and phone', async () => {
+  it('lets an organizer and staff share email and phone, but not two organizers one staff email', async () => {
     const organizer = await User.create({
       fullName: 'Shared Organizer',
       email: 'shared@x.com',
@@ -253,8 +253,8 @@ describe('adding system users with shared contact details', () => {
       password: 'Password@456',
       role: 'SYSTEM_USER',
     });
-    expect(second.status).toBe(201);
-    expect(await User.countDocuments({ email: organizer.email })).toBe(3);
+    expect(second.status).toBe(409);
+    expect(await User.countDocuments({ email: organizer.email })).toBe(2);
   });
 });
 

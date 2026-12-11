@@ -64,7 +64,8 @@ export const checkInRepository = {
     }
 
     let query = CheckIn.find(filter)
-      .populate('inviteeId', 'name email mobile dietaryPreference rsvpStatus guestCount')
+      // the log is history: a guest removed from the list after entering keeps their name here
+      .populate({ path: 'inviteeId', select: 'name email mobile dietaryPreference rsvpStatus guestCount', options: { includeArchived: true } })
       .populate('sessionId', 'name schedule')
       .populate('checkedInBy', 'fullName email role')
       .sort({ checkInAt: -1 });

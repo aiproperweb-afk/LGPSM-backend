@@ -76,8 +76,7 @@ exports.userController = {
             if (!req.user)
                 throw { statusCode: 401, message: 'Unauthorized' };
             const user = await user_service_1.userService.createUser(req.user, req.body);
-            const notice = user?.role === 'SYSTEM_USER' ? await user_service_1.userService.sharedStaffNotice(user) : null;
-            res.status(201).json({ success: true, data: user, ...(notice ? { notice } : {}) });
+            res.status(201).json({ success: true, data: user });
         }
         catch (error) {
             next(error);
