@@ -394,6 +394,7 @@ exports.inviteeService = {
                 const next = [...rules.filter((a) => String(a.sessionId) !== sessionId), { sessionId: target._id, allowed: false }];
                 await Invitee_1.Invitee.updateOne({ _id: g._id }, { $set: { sessionAccess: next } });
             }
+            await inviteeSet_service_1.inviteeSetService.leaveSessionLists(actor, eventId, sessionId, movers);
             return { removed: movers.length, onlyThisSession, notInSession };
         });
     },

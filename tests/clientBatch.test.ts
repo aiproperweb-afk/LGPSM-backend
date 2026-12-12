@@ -159,10 +159,47 @@ describe('deleting with a session chosen removes guests from that session only',
     const a = await guest('Asha', [[lunch, true], [dinner, true]], { inviteeSetId: set._id });
     await remove(lunch, [a]);
     const sets = (await request(app).get(`/api/v1/events/${event._id}/invitees/sets`).set(auth(org))).body.data;
-    expect(sets.sets.find((s: any) => s.id === String(set._id))).toMatchObject({ total: 0 });
+    // Lunch's dataset had nobody else, so it is gone; Asha is filed under the session they stay in
+    expect(sets.sets.map((s: any) => [s.sessionId, s.total])).toEqual([[String(dinner._id), 1]]);
     expect(sets.totalGuests).toBe(1);
-    const members = (await request(app).get(`/api/v1/events/${event._id}/invitees/sets/${set._id}/members`).set(auth(org))).body.data;
-    expect(members.total).toBe(0);
+    const members = (await request(app).get(`/api/v1/events/${event._id}/invitees/sets/${sets.sets[0].id}/members`).set(auth(org))).body.data;
+    expect(members.members.map((m: any) => m.name)).toEqual(['Asha']);
+  });
+
+  const upload = (to: any, names: string[]) => {
+    const wb = xlsx.utils.book_new();
+    xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet(withGuests([['Name', 'Email', 'Mobile', 'No of Guests'], ...names.map((n) => [n, `${n.toLowerCase()}@g.test`, '', 1])])), 'I');
+    return request(app).post(`/api/v1/events/${event._id}/invitees/import`).set(auth(org)).field('mode', 'APPEND').field('sessionId', String(to._id)).attach('file', xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer, 'fun.xlsx');
+  };
+  const datasets = async () => (await request(app).get(`/api/v1/events/${event._id}/invitees/sets`).set(auth(org))).body.data.sets as any[];
+  // what "Delete all selected" does in a session's dataset: leave that session, then delete whoever attends no other
+  const deleteAllFrom = async (from: any) => {
+    const all = await Invitee.find({ eventId: event._id });
+    const inSession = all.filter((g) => inviteeAllowedInSession(g, from));
+    const res = await remove(from, inSession);
+    for (const id of res.body.data.onlyThisSession) await request(app).delete(`/api/v1/invitees/${id}`).set(auth(org));
+  };
+  const FILE = ['Asha', 'Bina', 'Chitra', 'Dipa', 'Esha', 'Fara'];
+
+  it('after a session dataset is emptied, uploading the same file again gives one dataset with the whole file', async () => {
+    const fun = await session('Fun');
+    await upload(lunch, FILE.slice(0, 4));
+    await upload(fun, FILE);
+    await deleteAllFrom(fun);
+    expect((await datasets()).map((s) => [s.name, s.total])).toEqual([['Lunch_set_1', 4]]);
+    expect((await upload(fun, FILE)).status).toBeLessThan(300);
+    expect((await datasets()).map((s) => [s.name, s.total])).toEqual([['Lunch_set_1', 4], ['Fun_set_1', 6]]);
+  });
+
+  it('a guest whose own dataset was that session\'s keeps a dataset in the sessions they stay in', async () => {
+    const fun = await session('Fun');
+    await upload(fun, FILE.slice(0, 2));
+    await upload(lunch, FILE.slice(0, 1)); // Asha is in both; her record is held by Fun's dataset
+    await upload(dinner, FILE.slice(1, 2));
+    await deleteAllFrom(fun);
+    expect((await datasets()).map((s) => [s.name, s.total])).toEqual([['Lunch_set_1', 1], ['Dinner_set_1', 1]]);
+    await upload(fun, FILE.slice(0, 2));
+    expect((await datasets()).map((s) => [s.name, s.total])).toEqual([['Lunch_set_1', 1], ['Dinner_set_1', 1], ['Fun_set_1', 2]]);
   });
 
   it('is only for the event\'s organizer or an administrator', async () => {

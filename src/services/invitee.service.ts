@@ -406,6 +406,7 @@ export const inviteeService = {
         const next = [...rules.filter((a) => String(a.sessionId) !== sessionId), { sessionId: target._id as mongoose.Types.ObjectId, allowed: false }];
         await Invitee.updateOne({ _id: g._id }, { $set: { sessionAccess: next } });
       }
+      await inviteeSetService.leaveSessionLists(actor, eventId, sessionId, movers);
       return { removed: movers.length, onlyThisSession, notInSession };
     });
   },

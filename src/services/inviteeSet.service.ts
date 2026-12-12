@@ -183,6 +183,16 @@ export async function listNames(eventId: unknown): Promise<Map<string, string>> 
   return names;
 }
 
+/** A list for guests whose record was held by a list that no longer has them, filed under a session they still attend. */
+async function keepInNewList(eid: mongoose.Types.ObjectId, sessionId: string, group: IInvitee[], actor: Actor) {
+  const home = await InviteeSet.create({
+    eventId: eid, sessionId: sessionId ? new mongoose.Types.ObjectId(sessionId) : null, name: 'Guest list', mode: 'APPEND',
+    createdBy: mongoose.Types.ObjectId.isValid(actor.userId) ? new mongoose.Types.ObjectId(actor.userId) : undefined, createdByRole: actor.role,
+    importedCount: group.length
+  });
+  await Invitee.updateMany({ _id: { $in: group.map((g) => g._id) } }, { $set: { inviteeSetId: home._id } });
+}
+
 export const inviteeSetService = {
   async list(actor: Actor, eventId: string) {
     const event = await manageableEvent(actor, eventId);
@@ -416,13 +426,7 @@ export const inviteeSetService = {
         if (Object.keys(changes).length) await Invitee.updateOne({ _id: g._id }, { $set: changes });
       }
 
-      for (const [stillIn, group] of homeless) {
-        const home = await InviteeSet.create({
-          eventId: eid, sessionId: stillIn ? new mongoose.Types.ObjectId(stillIn) : null, name: 'Guest list', mode: 'APPEND',
-          createdBy: actorId ?? undefined, createdByRole: actor.role, importedCount: group.length
-        });
-        await Invitee.updateMany({ _id: { $in: group.map((g) => g._id) } }, { $set: { inviteeSetId: home._id } });
-      }
+      for (const [stillIn, group] of homeless) await keepInNewList(eid, stillIn, group, actor);
       if (erase.length) {
         await Invitee.deleteMany({ _id: { $in: erase } });
         await InviteeSet.updateMany({ eventId: eid }, { $pull: { memberIds: { $in: erase } } });
@@ -464,6 +468,41 @@ export const inviteeSetService = {
     list.removedAt = new Date();
     list.removedBy = actorId && mongoose.Types.ObjectId.isValid(actorId) ? new mongoose.Types.ObjectId(actorId) : null;
     await list.save();
+  },
+
+  /**
+   * Takes guests who have just been removed from one session out of that session's lists, so uploading them again starts afresh
+   * instead of bringing them back into the old list. A list left with nobody in it is closed.
+   */
+  async leaveSessionLists(actor: Actor, eventId: string, sessionId: string, inviteeIds: string[]) {
+    const eid = new mongoose.Types.ObjectId(eventId);
+    const lists: any[] = await InviteeSet.find({ eventId: eid, removedAt: null }).sort({ createdAt: 1, _id: 1 }).lean();
+    const left = lists.filter((l) => String(l.sessionId || '') === sessionId);
+    if (!left.length) return;
+    const leftIds = new Set(left.map((l) => String(l._id)));
+    await InviteeSet.updateMany({ _id: { $in: left.map((l) => l._id) } }, { $pull: { memberIds: { $in: inviteeIds.map((id) => new mongoose.Types.ObjectId(id)) } } });
+
+    // guests whose record one of those lists holds move to another list they are in, or to a new one for a session they still attend
+    const held = await Invitee.find({ _id: { $in: inviteeIds }, eventId: eid, inviteeSetId: { $in: left.map((l) => l._id) } });
+    const sessions = await Session.find({ eventId: eid }).sort({ 'schedule.start': 1 });
+    const homeless = new Map<string, IInvitee[]>();
+    for (const g of held) {
+      const other = lists.find((l) => !leftIds.has(String(l._id)) && listHolds(l, g));
+      if (other) {
+        await Invitee.updateOne({ _id: g._id }, { $set: { inviteeSetId: other._id } });
+        await InviteeSet.updateOne({ _id: other._id }, { $pull: { memberIds: g._id } });
+      } else {
+        const stillIn = sessions.find((s) => String(s._id) !== sessionId && inviteeAllowedInSession(g, s as any));
+        const key = stillIn ? accessSessionIdFor(stillIn as any) : '';
+        homeless.set(key, [...(homeless.get(key) || []), g]);
+      }
+    }
+    for (const [stillIn, group] of homeless) await keepInNewList(eid, stillIn, group, actor);
+
+    for (const list of left) {
+      const now: any = await InviteeSet.findById(list._id).lean();
+      if (now && (await Invitee.countDocuments({ eventId: eid, ...listFilter(now) })) === 0) await inviteeSetService.afterGuestRemoved(list._id, actor.userId);
+    }
   },
 
   /** Renames any list. Guests added by hand, or a session without a list of its own, become a list of their own with that name. */
