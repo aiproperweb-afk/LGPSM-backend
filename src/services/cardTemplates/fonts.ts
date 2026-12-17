@@ -76,6 +76,11 @@ const FONT_FILES: Record<string, string> = {
   'Rubik:700': 'Rubik-Bold.ttf',
   'Inter:800': 'Inter-ExtraBold.ttf',
   'Libre Caslon Display:400': 'LibreCaslonDisplay-Regular.ttf',
+  'Orelega One:400': 'OrelegaOne-Regular.ttf',
+  'Mulish:600': 'Mulish-SemiBold.ttf',
+  'Mulish:700': 'Mulish-Bold.ttf',
+  'Mulish:800': 'Mulish-ExtraBold.ttf',
+  'Libre Bodoni:700': 'LibreBodoni-Bold.ttf',
 };
 
 /** Families tried, in order, when a glyph is missing (Bengali and Devanagari names, for example). */

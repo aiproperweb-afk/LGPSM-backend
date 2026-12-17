@@ -9,6 +9,7 @@ export const CARD_DESIGNS = [
   'BIRTHDAY',
   // The master card: one watercolour design whose details are laid out as a column (services/cardTemplates/masterCard.ts)
   'MASTER',
+  'ROTARY_MUKTODHARA',
   // The cards made for one event type each: a fixed background with the details laid out as a column (services/cardTemplates/themes.ts)
   'BUSINESS_CONFERENCE',
   'PRODUCT_LAUNCH',

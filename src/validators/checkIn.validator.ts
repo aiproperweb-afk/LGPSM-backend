@@ -15,9 +15,11 @@ export const manualCheckInSchema = z.object({
     inviteeId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid invitee ID').optional(),
     email: z.string().email('Invalid email address').optional().or(z.literal('')),
     mobile: optionalPhoneSchema,
+    // the number printed under the QR code, typed with or without the E and its leading zeros
+    cardNumber: z.string().trim().regex(/^[eE]?\d{1,5}$/, 'Enter the card number, for example E01234').optional(),
     sessionId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid session ID').optional()
-  }).refine(data => data.inviteeId || data.email || data.mobile, {
-    message: 'Either inviteeId, email, or mobile must be provided for manual identification',
+  }).refine(data => data.inviteeId || data.email || data.mobile || data.cardNumber, {
+    message: 'Give the guest, their email or mobile, or their card number',
     path: ['inviteeId']
   })
 });

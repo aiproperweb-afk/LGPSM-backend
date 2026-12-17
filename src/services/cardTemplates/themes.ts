@@ -19,7 +19,7 @@ export type ThemedDesign = (typeof THEMED_DESIGNS)[number];
 
 export const isThemedDesign = (design: unknown): design is ThemedDesign => (THEMED_DESIGNS as readonly unknown[]).includes(design);
 /** The designs offered to everyone: the master card and the themed cards */
-export const SHARED_DESIGNS: CardDesign[] = ['MASTER', ...THEMED_DESIGNS];
+export const SHARED_DESIGNS: CardDesign[] = ['MASTER', ...THEMED_DESIGNS, 'ROTARY_MUKTODHARA'];
 export const isSharedDesign = (design: unknown): boolean => (SHARED_DESIGNS as unknown[]).includes(design);
 
 export interface TextStyle {

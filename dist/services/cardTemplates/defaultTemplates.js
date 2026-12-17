@@ -18,8 +18,10 @@ const renderer_1 = require("./renderer");
 const masterCard_1 = require("./masterCard");
 const themedCard_1 = require("./themedCard");
 const themes_1 = require("./themes");
+const rotaryCard_1 = require("./rotaryCard");
 exports.DEFAULT_TEMPLATES = [
     { key: 'master-card', name: 'Master Card', cardDesign: 'MASTER' },
+    { key: 'rotary-muktodhara', name: 'Rotary Muktodhara', cardDesign: rotaryCard_1.ROTARY_DESIGN },
     ...themes_1.THEMED_DESIGNS.map((design) => ({ key: themes_1.THEMES[design].key, name: themes_1.THEMES[design].name, cardDesign: design, category: themes_1.THEMES[design].category, subcategory: themes_1.THEMES[design].subcategory }))
 ];
 const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
@@ -74,6 +76,9 @@ async function storePreview(spec, ownerId) {
     if (spec.cardDesign === 'MASTER') {
         png = await (0, masterCard_1.renderMasterCard)({ ...masterCard_1.MASTER_SAMPLE, qr, useSampleLogo: true, scale: 1.5 });
     }
+    else if (spec.cardDesign === rotaryCard_1.ROTARY_DESIGN) {
+        png = await (0, rotaryCard_1.renderRotaryCard)({ ...rotaryCard_1.ROTARY_SAMPLE, title: '', qr, scale: 1.5 });
+    }
     else if ((0, themes_1.isThemedDesign)(spec.cardDesign)) {
         const theme = themes_1.THEMES[spec.cardDesign];
         png = await (0, themedCard_1.renderThemedCard)(spec.cardDesign, { ...theme.sample, date: theme.sampleDate, qr, useSampleLogo: true, scale: 1.5 });
@@ -108,7 +113,7 @@ function ensureSharedTemplates() {
             const master = () => Template_1.Template.findOne({ cardDesign: 'MASTER', isActive: { $ne: false } }).select('_id').lean();
             const existing = await master();
             // (deleted templates still count here)
-            const everInstalled = new Set(await Template_1.Template.distinct('cardDesign', { cardDesign: { $in: themes_1.THEMED_DESIGNS } }));
+            const everInstalled = new Set(await Template_1.Template.distinct('cardDesign', { cardDesign: { $in: [...themes_1.THEMED_DESIGNS, rotaryCard_1.ROTARY_DESIGN] } }));
             const wanted = exports.DEFAULT_TEMPLATES.filter((t) => (t.cardDesign === 'MASTER' ? !existing : !everInstalled.has(t.cardDesign)));
             if (wanted.length === 0)
                 return existing ? String(existing._id) : null;

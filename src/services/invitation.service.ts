@@ -28,6 +28,7 @@ import { inlineImagesFor } from './email/emailImages';
 import { buildInvitationEmail, invitationEmailSubject } from './email/invitationEmail';
 import { claimInviteeForIssue, releaseInviteeClaim } from '../utils/inviteeClaim';
 import { admissionState, effectiveAdmission } from '../utils/admissionWindow';
+import { cardNumberOnCard } from './cardNumber.service';
 
 // the platform charges in rupees (see constants/currency.ts)
 const PLATFORM_CURRENCY_SYMBOL = '₹';
@@ -210,6 +211,7 @@ export const invitationService = {
       qrDataUrl,
       invitationUrl,
       cardDesign: cardContext.cardDesign,
+      cardNumber: await cardNumberOnCard(cardContext.cardDesign, event._id, rawToken),
       designSpec: cardContext.designSpec,
       cardDisplay: (event as any).cardDisplay
     });
@@ -348,6 +350,7 @@ export const invitationService = {
           qrDataUrl,
           invitationUrl: admissionPayloadFor(rawToken), // the card's QR (fallback) is always the admission credential
           cardDesign,
+          cardNumber: await cardNumberOnCard(cardContext.cardDesign, event._id, rawToken),
           designSpec: cardContext.designSpec,
           cardDisplay: (event as any).cardDisplay
         });
@@ -704,6 +707,7 @@ export const invitationService = {
           qrDataUrl,
           invitationUrl: admissionPayloadFor(rawToken), // the card's QR (fallback) is always the admission credential
           cardDesign,
+          cardNumber: await cardNumberOnCard(cardContext.cardDesign, event._id, rawToken),
           designSpec: cardContext.designSpec,
           cardDisplay: (event as any).cardDisplay
         });
@@ -1000,6 +1004,7 @@ export const invitationService = {
       qrDataUrl,
       invitationUrl,
       cardDesign,
+      cardNumber: await cardNumberOnCard(cardDesign, event._id, issuedToken),
       designSpec: cardContext.designSpec,
       cardDisplay: (event as any).cardDisplay
     });

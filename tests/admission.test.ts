@@ -14,6 +14,8 @@ import { clock } from '../src/utils/clock';
 import { admissionState, effectiveAdmission, validateAdmissionInput } from '../src/utils/admissionWindow';
 import { generateAccessToken } from '../src/utils/token';
 import { generateSecureToken, hashToken } from '../src/utils/invitation.util';
+import { CardNumber } from '../src/models/CardNumber';
+import { cardNumberFor } from '../src/services/cardNumber.service';
 
 // The product example, in the platform timezone (Asia/Kolkata, UTC+05:30):
 // event 10:00-17:00 IST on 31 Oct 2026, check-in opens at 09:00 IST, closes (by default) at the event's end.
@@ -39,6 +41,7 @@ describe('P0.2 — admission windows and secure QR admission', () => {
     await mongoose.connect(mongoServer.getUri());
     // the first scans of one pass are kept to one record by this unique index: it has to exist before the tests race each other
     await CheckIn.init();
+    await CardNumber.init();
   });
   afterAll(async () => {
     await mongoose.disconnect();
@@ -46,7 +49,7 @@ describe('P0.2 — admission windows and secure QR admission', () => {
   });
 
   beforeEach(async () => {
-    await Promise.all([User, Event, Session, Invitee, Invitation, SystemUserAssignment, CheckIn, AuditLog].map((m: any) => m.deleteMany({})));
+    await Promise.all([User, Event, Session, Invitee, Invitation, SystemUserAssignment, CheckIn, AuditLog, CardNumber].map((m: any) => m.deleteMany({})));
     const mk = (fullName: string, email: string, role: Role) => User.create({ fullName, email, role, isActive: true });
     org = await mk('Org', 'org@x.com', Role.ORGANIZER);
     other = await mk('Other Org', 'other@x.com', Role.ORGANIZER);
@@ -225,6 +228,34 @@ describe('P0.2 — admission windows and secure QR admission', () => {
     it('a session that starts with the event still opens with early doors', async () => {
       setNow(OPENS);
       expect((await scan(guestToken, { sessionId: String(s1._id) })).status).toBeLessThan(300);
+    });
+  });
+
+  describe('checking in by the number printed on the card', () => {
+    const byNumber = (cardNumber: string, body: Record<string, unknown> = {}) =>
+      request(app).post('/api/v1/checkins/manual').set(auth(tStaff)).send({ eventId: String(event._id), cardNumber, sessionId: String(s1._id), ...body });
+    beforeEach(async () => {
+      setNow(at(START, 60e3));
+      await cardNumberFor(event._id, guestToken, () => 42);
+    });
+
+    it('admits the guest once, however the number is typed, and then says they are in', async () => {
+      const first = await byNumber('e42');
+      expect(first.status).toBe(201);
+      expect(first.body.data.invitee.name).toBe(guest.name);
+      const again = await byNumber('E00042');
+      expect([again.status, again.body.code]).toEqual([409, 'ONLY_ONCE_VIOLATION']);
+      expect((await scan(guestToken, { sessionId: String(s1._id) }, tStaff)).body.code).toBe('ONLY_ONCE_VIOLATION');
+      expect(await CheckIn.countDocuments()).toBe(1);
+    });
+
+    it('refuses a number nobody has, a number of another event and a replaced card', async () => {
+      expect((await byNumber('E00043')).body.code).toBe('CARD_NUMBER_NOT_FOUND');
+      await cardNumberFor(otherEvent._id, 'their-pass', () => 77);
+      expect((await byNumber('77')).body.code).toBe('CARD_NUMBER_NOT_FOUND');
+      await Invitee.updateOne({ _id: guest._id }, { qrTokenHash: hashToken(generateSecureToken()) });
+      expect((await byNumber('42')).body.code).toBe('CARD_NUMBER_SUPERSEDED');
+      expect((await byNumber('abc')).status).toBe(400);
     });
   });
 

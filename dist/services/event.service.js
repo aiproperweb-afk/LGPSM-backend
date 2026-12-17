@@ -86,6 +86,7 @@ const eventLifecycle_1 = require("../utils/eventLifecycle");
 const invitationContent_1 = require("../utils/invitationContent");
 const User_2 = require("../models/User");
 const CredentialEvent_1 = require("../models/CredentialEvent");
+const CardNumber_1 = require("../models/CardNumber");
 const PassNotice_1 = require("../models/PassNotice");
 const CancellationNotice_1 = require("../models/CancellationNotice");
 const InviteeSet_1 = require("../models/InviteeSet");
@@ -668,6 +669,7 @@ async function purgeOperationalData(eventId) {
     // Everything else that names the event's guests or their passes goes with them
     await Promise.all([
         CredentialEvent_1.CredentialEvent.deleteMany({ eventId: eventObjId }),
+        CardNumber_1.CardNumber.deleteMany({ eventId: eventObjId }),
         PassNotice_1.PassNotice.deleteMany({ eventId: eventObjId }),
         CancellationNotice_1.CancellationNotice.deleteMany({ eventId: eventObjId }),
         InviteeSet_1.InviteeSet.deleteMany({ eventId: eventObjId }),

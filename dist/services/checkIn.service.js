@@ -22,6 +22,8 @@ const clock_1 = require("../utils/clock");
 const admissionWindow_1 = require("../utils/admissionWindow");
 const guestCount_1 = require("../utils/guestCount");
 const whatsapp_service_1 = require("./whatsapp.service");
+const CardNumber_1 = require("../models/CardNumber");
+const cardNumber_service_1 = require("./cardNumber.service");
 /**
  * Core service for event check-in operations (QR scanning and manual entry).
  *
@@ -137,7 +139,16 @@ exports.checkInService = {
         const { event, assignment } = await this.validateActorAndEvent(actor, dto.eventId);
         this.assertEventAdmitting(event, now, false);
         let invitee = null;
-        if (dto.inviteeId) {
+        if (dto.cardNumber) {
+            // the number names one pass, so it admits only while that pass is the guest's current one, exactly like its QR code
+            const card = await CardNumber_1.CardNumber.findOne({ eventId: dto.eventId, number: (0, cardNumber_service_1.formatCardNumber)(Number(dto.cardNumber.replace(/\D/g, ''))) }).lean();
+            if (!card)
+                throw new Error('CARD_NUMBER_NOT_FOUND');
+            invitee = await Invitee_1.Invitee.findOne({ eventId: dto.eventId, qrTokenHash: card.tokenHash });
+            if (!invitee)
+                throw new Error('CARD_NUMBER_SUPERSEDED');
+        }
+        else if (dto.inviteeId) {
             invitee = await Invitee_1.Invitee.findOne({ _id: dto.inviteeId, eventId: dto.eventId });
         }
         else if (dto.email) {

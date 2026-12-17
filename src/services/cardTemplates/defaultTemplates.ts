@@ -9,6 +9,7 @@ import { renderTemplateCard, sampleTexts, isTemplateDesign } from './renderer';
 import { renderMasterCard, MASTER_SAMPLE } from './masterCard';
 import { renderThemedCard } from './themedCard';
 import { isThemedDesign, THEMED_DESIGNS, THEMES } from './themes';
+import { renderRotaryCard, ROTARY_DESIGN, ROTARY_SAMPLE } from './rotaryCard';
 
 // The invitation templates the designers made (Event Management Invitation Card.fig), as ready-to-use template
 // records. Installing them creates what is missing and never changes or removes anything that already exists:
@@ -30,6 +31,7 @@ export interface DefaultTemplateSpec {
 
 export const DEFAULT_TEMPLATES: DefaultTemplateSpec[] = [
   { key: 'master-card', name: 'Master Card', cardDesign: 'MASTER' },
+  { key: 'rotary-muktodhara', name: 'Rotary Muktodhara', cardDesign: ROTARY_DESIGN },
   ...THEMED_DESIGNS.map((design) => ({ key: THEMES[design].key, name: THEMES[design].name, cardDesign: design, category: THEMES[design].category, subcategory: THEMES[design].subcategory }))
 ];
 
@@ -93,6 +95,8 @@ async function storePreview(spec: DefaultTemplateSpec, ownerId: string): Promise
   let png: Buffer;
   if (spec.cardDesign === 'MASTER') {
     png = await renderMasterCard({ ...MASTER_SAMPLE, qr, useSampleLogo: true, scale: 1.5 });
+  } else if (spec.cardDesign === ROTARY_DESIGN) {
+    png = await renderRotaryCard({ ...ROTARY_SAMPLE, title: '', qr, scale: 1.5 });
   } else if (isThemedDesign(spec.cardDesign)) {
     const theme = THEMES[spec.cardDesign];
     png = await renderThemedCard(spec.cardDesign, { ...theme.sample, date: theme.sampleDate, qr, useSampleLogo: true, scale: 1.5 });
@@ -127,7 +131,7 @@ export function ensureSharedTemplates(): Promise<string | null> {
       const master = () => Template.findOne({ cardDesign: 'MASTER', isActive: { $ne: false } }).select('_id').lean();
       const existing = await master();
       // (deleted templates still count here)
-      const everInstalled = new Set(await Template.distinct('cardDesign', { cardDesign: { $in: THEMED_DESIGNS } }));
+      const everInstalled = new Set(await Template.distinct('cardDesign', { cardDesign: { $in: [...THEMED_DESIGNS, ROTARY_DESIGN] } }));
       const wanted = DEFAULT_TEMPLATES.filter((t) => (t.cardDesign === 'MASTER' ? !existing : !everInstalled.has(t.cardDesign)));
       if (wanted.length === 0) return existing ? String(existing._id) : null;
       const admin = await User.findOne({ role: Role.ADMIN, isActive: { $ne: false } }).select('_id').lean();

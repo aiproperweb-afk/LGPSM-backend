@@ -18,7 +18,7 @@ const FAMILY = ['Baby Shower Blue Ribbon', 'Annaprasan Lotus', 'Griha Pravesh Ma
 const EDUCATION = ['Convocation Gold Frame', 'Freshers Welcome Night', 'Farewell Fairy Lights', 'College Fest Stage'];
 const ENTERTAINMENT = ['Live Concert Vinyl', 'Comedy Show Curtain', 'DJ Night Party', 'Food Festival Stalls', 'Exhibition Art Waves'];
 const SPORTS = ['Cricket Stadium Blue', 'Football Night Match', 'Marathon Night Run', 'Fitness Event Power'];
-const ALL = ['Master Card', ...BUSINESS, ...FESTIVALS, ...BIRTHDAYS, ...FAMILY, ...EDUCATION, ...SPORTS, ...ENTERTAINMENT];
+const ALL = ['Master Card', 'Rotary Muktodhara', ...BUSINESS, ...FESTIVALS, ...BIRTHDAYS, ...FAMILY, ...EDUCATION, ...SPORTS, ...ENTERTAINMENT];
 
 jest.setTimeout(180000);
 
@@ -45,6 +45,7 @@ describe('installing the default templates', () => {
   it('offers the master card for every event, four cards each for business and festivals, four birthday cards, one for every other family event and four each for education and sports and five for entertainment', () => {
     expect(DEFAULT_TEMPLATES.map((t) => [t.name, t.category])).toEqual([
       ['Master Card', undefined],
+      ['Rotary Muktodhara', undefined],
       ...BUSINESS.map((n) => [n, 'Business & Corporate']),
       ...FESTIVALS.map((n) => [n, 'Festivals & Culture']),
       ...[...BIRTHDAYS, ...FAMILY].map((n) => [n, 'Personal & Family']),

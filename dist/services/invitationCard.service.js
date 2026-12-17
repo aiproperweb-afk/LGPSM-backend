@@ -13,6 +13,7 @@ const content_1 = require("./cardTemplates/content");
 const masterCard_1 = require("./cardTemplates/masterCard");
 const themedCard_1 = require("./cardTemplates/themedCard");
 const themes_1 = require("./cardTemplates/themes");
+const rotaryCard_1 = require("./cardTemplates/rotaryCard");
 const specRenderer_1 = require("./cardTemplates/specRenderer");
 const infoFooter_1 = require("./cardTemplates/infoFooter");
 const cardDisplay_1 = require("../utils/cardDisplay");
@@ -443,6 +444,12 @@ exports.invitationCardService = {
     async generateInvitationCardPNG(data) {
         if (data.cardDesign === 'MASTER' && !data.designSpec)
             return (0, masterCard_1.renderMasterCard)(await columnCardInput(data));
+        if (data.cardDesign === rotaryCard_1.ROTARY_DESIGN && !data.designSpec) {
+            const input = await columnCardInput(data);
+            const dated = (0, cardDisplay_1.cardDisplayOf)(data.cardDisplay).dateTime;
+            // (a preview has no guest pass yet: it shows where the number will be)
+            return (0, rotaryCard_1.renderRotaryCard)({ ...input, startIso: dated ? data.event.startIso : undefined, endIso: dated ? data.event.endIso : undefined, cardNumber: data.cardNumber ?? (data.isPreview ? rotaryCard_1.ROTARY_SAMPLE.cardNumber : undefined) });
+        }
         if ((0, themes_1.isThemedDesign)(data.cardDesign) && !data.designSpec)
             return (0, themedCard_1.renderThemedCard)(data.cardDesign, await columnCardInput(data));
         if (data.designSpec) {

@@ -8,6 +8,7 @@ import { buildTemplateTexts, photoInitials, buildSpecTexts, masterDateTime, mast
 import { renderMasterCard, MasterCardInput } from './cardTemplates/masterCard';
 import { renderThemedCard } from './cardTemplates/themedCard';
 import { isThemedDesign } from './cardTemplates/themes';
+import { renderRotaryCard, ROTARY_DESIGN, ROTARY_SAMPLE } from './cardTemplates/rotaryCard';
 import type { DesignSpec } from './cardTemplates/designSpec';
 import { renderDesignSpec, outputSize } from './cardTemplates/specRenderer';
 import { appendInfoFooter, footerHeightFor, insertGuestBand, FOOTER_STYLES, FooterStyle } from './cardTemplates/infoFooter';
@@ -23,6 +24,8 @@ export interface CardSessionData {
 }
 
 export interface InvitationCardData {
+  /** the number printed under this guest's QR code, for designs that carry one */
+  cardNumber?: string;
   invitee: {
     id?: string;
     name: string;
@@ -505,6 +508,12 @@ export const invitationCardService = {
 
   async generateInvitationCardPNG(data: InvitationCardData): Promise<Buffer> {
     if (data.cardDesign === 'MASTER' && !data.designSpec) return renderMasterCard(await columnCardInput(data));
+    if (data.cardDesign === ROTARY_DESIGN && !data.designSpec) {
+      const input = await columnCardInput(data);
+      const dated = cardDisplayOf(data.cardDisplay).dateTime;
+      // (a preview has no guest pass yet: it shows where the number will be)
+      return renderRotaryCard({ ...input, startIso: dated ? data.event.startIso : undefined, endIso: dated ? data.event.endIso : undefined, cardNumber: data.cardNumber ?? (data.isPreview ? ROTARY_SAMPLE.cardNumber : undefined) });
+    }
     if (isThemedDesign(data.cardDesign) && !data.designSpec) return renderThemedCard(data.cardDesign, await columnCardInput(data));
     if (data.designSpec) {
       const spec = data.designSpec;

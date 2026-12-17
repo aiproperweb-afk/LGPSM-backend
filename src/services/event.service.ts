@@ -43,6 +43,7 @@ import { canTransition, eventHasEnded } from '../utils/eventLifecycle';
 import { formatCardDate, formatCardTime } from '../utils/invitationContent';
 import { User } from '../models/User';
 import { CredentialEvent } from '../models/CredentialEvent';
+import { CardNumber } from '../models/CardNumber';
 import { PassNotice } from '../models/PassNotice';
 import { CancellationNotice } from '../models/CancellationNotice';
 import { InviteeSet } from '../models/InviteeSet';
@@ -636,6 +637,7 @@ export async function purgeOperationalData(eventId: string) {
   // Everything else that names the event's guests or their passes goes with them
   await Promise.all([
     CredentialEvent.deleteMany({ eventId: eventObjId }),
+    CardNumber.deleteMany({ eventId: eventObjId }),
     PassNotice.deleteMany({ eventId: eventObjId }),
     CancellationNotice.deleteMany({ eventId: eventObjId }),
     InviteeSet.deleteMany({ eventId: eventObjId }),

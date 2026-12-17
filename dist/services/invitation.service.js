@@ -68,6 +68,7 @@ const emailImages_1 = require("./email/emailImages");
 const invitationEmail_1 = require("./email/invitationEmail");
 const inviteeClaim_1 = require("../utils/inviteeClaim");
 const admissionWindow_1 = require("../utils/admissionWindow");
+const cardNumber_service_1 = require("./cardNumber.service");
 // the platform charges in rupees (see constants/currency.ts)
 const PLATFORM_CURRENCY_SYMBOL = '₹';
 function buildFormalInvitationEmailHTML(params) {
@@ -216,6 +217,7 @@ exports.invitationService = {
             qrDataUrl,
             invitationUrl,
             cardDesign: cardContext.cardDesign,
+            cardNumber: await (0, cardNumber_service_1.cardNumberOnCard)(cardContext.cardDesign, event._id, rawToken),
             designSpec: cardContext.designSpec,
             cardDisplay: event.cardDisplay
         });
@@ -340,6 +342,7 @@ exports.invitationService = {
                     qrDataUrl,
                     invitationUrl: (0, qrPayload_1.admissionPayloadFor)(rawToken), // the card's QR (fallback) is always the admission credential
                     cardDesign,
+                    cardNumber: await (0, cardNumber_service_1.cardNumberOnCard)(cardContext.cardDesign, event._id, rawToken),
                     designSpec: cardContext.designSpec,
                     cardDisplay: event.cardDisplay
                 });
@@ -686,6 +689,7 @@ exports.invitationService = {
                         qrDataUrl,
                         invitationUrl: (0, qrPayload_1.admissionPayloadFor)(rawToken), // the card's QR (fallback) is always the admission credential
                         cardDesign,
+                        cardNumber: await (0, cardNumber_service_1.cardNumberOnCard)(cardContext.cardDesign, event._id, rawToken),
                         designSpec: cardContext.designSpec,
                         cardDisplay: event.cardDisplay
                     });
@@ -968,6 +972,7 @@ exports.invitationService = {
             qrDataUrl,
             invitationUrl,
             cardDesign,
+            cardNumber: await (0, cardNumber_service_1.cardNumberOnCard)(cardDesign, event._id, issuedToken),
             designSpec: cardContext.designSpec,
             cardDisplay: event.cardDisplay
         });

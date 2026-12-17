@@ -16,6 +16,8 @@ import { clock } from '../utils/clock';
 import { admissionState, effectiveAdmission, formatAdmissionTime, sessionAdmission } from '../utils/admissionWindow';
 import { guestLimit } from '../utils/guestCount';
 import { normalizePhoneNumber } from './whatsapp.service';
+import { CardNumber } from '../models/CardNumber';
+import { formatCardNumber } from './cardNumber.service';
 
 /**
  * Core service for event check-in operations (QR scanning and manual entry).
@@ -77,6 +79,7 @@ export interface ManualCheckInDto {
   inviteeId?: string;
   email?: string;
   mobile?: string;
+  cardNumber?: string;
   sessionId?: string;
 }
 
@@ -158,7 +161,13 @@ export const checkInService = {
     this.assertEventAdmitting(event, now, false);
 
     let invitee: IInvitee | null = null;
-    if (dto.inviteeId) {
+    if (dto.cardNumber) {
+      // the number names one pass, so it admits only while that pass is the guest's current one, exactly like its QR code
+      const card = await CardNumber.findOne({ eventId: dto.eventId, number: formatCardNumber(Number(dto.cardNumber.replace(/\D/g, ''))) }).lean();
+      if (!card) throw new Error('CARD_NUMBER_NOT_FOUND');
+      invitee = await Invitee.findOne({ eventId: dto.eventId, qrTokenHash: card.tokenHash });
+      if (!invitee) throw new Error('CARD_NUMBER_SUPERSEDED');
+    } else if (dto.inviteeId) {
       invitee = await Invitee.findOne({ _id: dto.inviteeId, eventId: dto.eventId });
     } else if (dto.email) {
       invitee = await Invitee.findOne({ eventId: dto.eventId, email: dto.email.trim().toLowerCase() });

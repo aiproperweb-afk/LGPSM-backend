@@ -19,6 +19,8 @@ const REFUSALS = {
     EVENT_NOT_FOUND: { status: 404, error: 'Not Found', message: 'Event not found' },
     SESSION_NOT_FOUND: { status: 404, error: 'Not Found', message: 'Session not found for this event' },
     INVITEE_NOT_FOUND: { status: 404, error: 'Not Found', message: 'This guest is not on this event’s list' },
+    CARD_NUMBER_NOT_FOUND: { status: 404, error: 'Not Found', message: 'No card for this event has that number' },
+    CARD_NUMBER_SUPERSEDED: { status: 410, error: 'Gone', message: 'That card was replaced or withdrawn. Ask the guest for the latest one' },
     EVENT_ID_REQUIRED: { status: 400, error: 'Bad Request', message: 'eventId is required' },
     EVENT_MISMATCH: { status: 400, error: 'Bad Request', message: 'This QR pass is for a different event' },
     SESSION_REQUIRED: { status: 400, error: 'Bad Request', message: 'Choose a session before checking guests in. You are assigned to specific sessions.' },

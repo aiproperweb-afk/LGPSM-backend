@@ -19,7 +19,7 @@ exports.THEMED_DESIGNS = [
 const isThemedDesign = (design) => exports.THEMED_DESIGNS.includes(design);
 exports.isThemedDesign = isThemedDesign;
 /** The designs offered to everyone: the master card and the themed cards */
-exports.SHARED_DESIGNS = ['MASTER', ...exports.THEMED_DESIGNS];
+exports.SHARED_DESIGNS = ['MASTER', ...exports.THEMED_DESIGNS, 'ROTARY_MUKTODHARA'];
 const isSharedDesign = (design) => exports.SHARED_DESIGNS.includes(design);
 exports.isSharedDesign = isSharedDesign;
 /** the size wording may be made as small as, to stay within the design's lines, before it is cut short */
