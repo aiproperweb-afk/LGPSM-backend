@@ -17,12 +17,12 @@ it('writes the dates the way the design does', () => {
 
 it('draws a 9 x 14 cm card with the guest, the QR code and the number, and closes nothing when they are off', async () => {
   const qr = await QRCode.toBuffer('sample-pass', { errorCorrectionLevel: 'H', margin: 4, width: 480 });
-  const card = await renderRotaryCard({ ...ROTARY_SAMPLE, title: '', qr });
+  const card = await renderRotaryCard({ ...ROTARY_SAMPLE, qr });
   expect(await sharp(card).metadata()).toMatchObject({ width: 1064, height: 1653 });
   if (process.env.CARD_SAMPLE) fs.writeFileSync(process.env.CARD_SAMPLE, card);
   const long = await invitationCardService.generateInvitationCardPNG({
     invitee: { id: '1', name: 'Dr. Anirban Bandyopadhyay Chattopadhyay', companyName: '' },
-    event: { title: 'x', startIso: ROTARY_SAMPLE.startIso, venue: 'Shyambati, Near Visva-Bharati University Campus, Shantiniketan, Birbhum, West Bengal' },
+    event: { title: 'The Annual Rotary District Conference of Shantiniketan and Birbhum 2027', startIso: ROTARY_SAMPLE.startIso, venue: 'Shyambati, Near Visva-Bharati University Campus, Shantiniketan, Birbhum, West Bengal' },
     sessions: [], cardDesign: 'ROTARY_MUKTODHARA', cardDisplay: { qr: false }
   } as never);
   expect((await sharp(long).metadata()).height).toBe(1653);

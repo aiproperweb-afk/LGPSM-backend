@@ -5,7 +5,7 @@ import { ensureCardFonts, fontStack } from './fonts';
 import { clean, escapeXml, fit, MASTER_WIDTH, MasterCardInput } from './masterCard';
 
 /**
- * The Rotary "Muktodhara" card (Figma "ROTARY", node 864:3). Everything but the guest's name, the dates, the venue, the QR code and the
+ * The Rotary "Muktodhara" card (Figma "ROTARY", node 864:3). Everything but the guest's name, the event title (where Figma has "DISTRICT - 3240"), the dates, the venue, the QR code and the
  * card number is part of the artwork. Sizes are the Figma frame's pixels: 1064 x 1653 is 9 x 14 cm at 300 dpi.
  */
 export const ROTARY_DESIGN = 'ROTARY_MUKTODHARA';
@@ -20,7 +20,7 @@ export interface RotaryCardInput extends MasterCardInput {
 
 const INK = '#670705';
 const CENTRE = ROTARY_WIDTH / 2;
-export const ROTARY_SAMPLE = { primary: 'Abhiroop Guha Thakura', location: 'Sonajhuri, Shantiniketan', startIso: '2027-01-08T04:30:00.000Z', endIso: '2027-01-10T12:30:00.000Z', cardNumber: 'E00001' };
+export const ROTARY_SAMPLE = { title: 'District 3240 Muktodhara', primary: 'Abhiroop Guha Thakura', location: 'Sonajhuri, Shantiniketan', startIso: '2027-01-08T04:30:00.000Z', endIso: '2027-01-10T12:30:00.000Z', cardNumber: 'E00001' };
 
 const ordinal = (d: number) => (d % 10 === 1 && d !== 11 ? 'ST' : d % 10 === 2 && d !== 12 ? 'ND' : d % 10 === 3 && d !== 13 ? 'RD' : 'TH');
 type Part = { text: string; small?: boolean };
@@ -48,6 +48,7 @@ export function rotaryDates(startIso?: string | Date | null, endIso?: string | D
   return [...first, { text: ' – ' }, ...day(b.d), { text: ` ${month(b.m)} ${b.y}` }];
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
 let art: Buffer | undefined;
 
 export async function renderRotaryCard(input: RotaryCardInput): Promise<Buffer> {
@@ -64,6 +65,16 @@ export async function renderRotaryCard(input: RotaryCardInput): Promise<Buffer> 
     // two lines fill the space between the divider and the badge; one line sits in the middle of it
     const first = w.lines.length > 1 ? 624 : 664;
     w.lines.forEach((line, i) => svg.push(text(escapeXml(line), first + i * 80, 'Orelega One', 400, w.size)));
+  }
+
+  // the event's title takes the line the Figma design gives to "DISTRICT - 3240", between the divider and the QR box
+  const title = clean(input.title).toLocaleUpperCase();
+  if (title) {
+    // (kept to the clear space between the two trees, with a pale edge so long titles still read against the leaves)
+    const w = await fit(title, 'Mulish', 600, 45, 24, 2, 720, -0.9);
+    const lead = w.size * 1.1;
+    const first = 1024 + w.size * 0.35 - ((w.lines.length - 1) * lead) / 2;
+    w.lines.forEach((line, i) => svg.push(text(escapeXml(line), round2(first + i * lead), 'Mulish', 600, w.size, ' letter-spacing="-0.9" stroke="#FBEFD9" stroke-width="7" stroke-linejoin="round" paint-order="stroke"')));
   }
 
   const dates = rotaryDates(input.startIso, input.endIso);

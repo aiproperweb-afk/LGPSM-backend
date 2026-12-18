@@ -77,7 +77,7 @@ async function storePreview(spec, ownerId) {
         png = await (0, masterCard_1.renderMasterCard)({ ...masterCard_1.MASTER_SAMPLE, qr, useSampleLogo: true, scale: 1.5 });
     }
     else if (spec.cardDesign === rotaryCard_1.ROTARY_DESIGN) {
-        png = await (0, rotaryCard_1.renderRotaryCard)({ ...rotaryCard_1.ROTARY_SAMPLE, title: '', qr, scale: 1.5 });
+        png = await (0, rotaryCard_1.renderRotaryCard)({ ...rotaryCard_1.ROTARY_SAMPLE, qr, scale: 1.5 });
     }
     else if ((0, themes_1.isThemedDesign)(spec.cardDesign)) {
         const theme = themes_1.THEMES[spec.cardDesign];

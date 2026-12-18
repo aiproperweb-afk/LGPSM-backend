@@ -96,7 +96,7 @@ async function storePreview(spec: DefaultTemplateSpec, ownerId: string): Promise
   if (spec.cardDesign === 'MASTER') {
     png = await renderMasterCard({ ...MASTER_SAMPLE, qr, useSampleLogo: true, scale: 1.5 });
   } else if (spec.cardDesign === ROTARY_DESIGN) {
-    png = await renderRotaryCard({ ...ROTARY_SAMPLE, title: '', qr, scale: 1.5 });
+    png = await renderRotaryCard({ ...ROTARY_SAMPLE, qr, scale: 1.5 });
   } else if (isThemedDesign(spec.cardDesign)) {
     const theme = THEMES[spec.cardDesign];
     png = await renderThemedCard(spec.cardDesign, { ...theme.sample, date: theme.sampleDate, qr, useSampleLogo: true, scale: 1.5 });
