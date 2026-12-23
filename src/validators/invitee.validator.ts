@@ -15,6 +15,7 @@ export const createInviteeSchema = z.object({
     company: z.string().trim().max(200, 'Company must be 200 characters or less').optional(),
     professionalIdentity: z.string().trim().max(100).optional(),
     secondaryIdentity: z.string().trim().max(100).optional(),
+    foodType: z.enum(['VEG', 'NON_VEG', 'NONE']).optional(),
     guestCount,
     dietaryPreference: z.string().max(200).optional(),
     sessionAccess: z.array(z.object({
@@ -36,6 +37,7 @@ export const updateInviteeSchema = z.object({
     company: z.string().trim().max(200, 'Company must be 200 characters or less').optional(),
     professionalIdentity: z.string().trim().max(100).optional(),
     secondaryIdentity: z.string().trim().max(100).optional(),
+    foodType: z.enum(['VEG', 'NON_VEG', 'NONE']).optional(),
     guestCount,
     dietaryPreference: z.string().max(200).optional(),
     rsvpStatus: z.enum(['PENDING', 'ACCEPTED', 'DECLINED']).optional(),

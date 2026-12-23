@@ -448,7 +448,7 @@ exports.invitationCardService = {
             const input = await columnCardInput(data);
             const dated = (0, cardDisplay_1.cardDisplayOf)(data.cardDisplay).dateTime;
             // (a preview has no guest pass yet: it shows where the number will be)
-            return (0, rotaryCard_1.renderRotaryCard)({ ...input, startIso: dated ? data.event.startIso : undefined, endIso: dated ? data.event.endIso : undefined, cardNumber: data.cardNumber ?? (data.isPreview ? rotaryCard_1.ROTARY_SAMPLE.cardNumber : undefined) });
+            return (0, rotaryCard_1.renderRotaryCard)({ ...input, secondary: input.secondary || (data.isPreview ? 'Secondary information' : ''), food: data.invitee?.food ?? (data.isPreview ? 'VEG' : undefined), startIso: dated ? data.event.startIso : undefined, endIso: dated ? data.event.endIso : undefined, cardNumber: data.cardNumber ?? (data.isPreview ? rotaryCard_1.ROTARY_SAMPLE.cardNumber : undefined) });
         }
         if ((0, themes_1.isThemedDesign)(data.cardDesign) && !data.designSpec)
             return (0, themedCard_1.renderThemedCard)(data.cardDesign, await columnCardInput(data));

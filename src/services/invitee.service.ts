@@ -10,6 +10,7 @@ import { Session } from '../models/Session';
 import mongoose from 'mongoose';
 import * as xlsx from 'xlsx';
 import { wantedGuestDetails } from '../utils/cardInfo';
+import { eventPrintsFood, isFoodHeader, parseFoodType, FOOD_HEADER } from '../utils/foodType';
 import { findManageableEvent } from '../utils/eventAccess';
 import { InviteeSource } from '../models/Session';
 import { InvitationStatus, RsvpStatus } from '../models/Invitee';
@@ -25,7 +26,7 @@ import { assertSafeWorkbook } from '../utils/spreadsheetGuard';
 
 // The only guest fields a request can write. Delivery, credential, archive and list fields change through their own workflows;
 // the food choice belongs to the guest (invitation page).
-const GUEST_DETAIL_FIELDS = ['name', 'email', 'mobile', 'companyName', 'company', 'professionalIdentity', 'secondaryIdentity', 'guestCount', 'sessionAccess'] as const;
+const GUEST_DETAIL_FIELDS = ['name', 'email', 'mobile', 'companyName', 'company', 'professionalIdentity', 'secondaryIdentity', 'foodType', 'guestCount', 'sessionAccess'] as const;
 const pickGuestDetails = (data: any, extra: readonly string[] = []) => {
   const out: Record<string, unknown> = {};
   for (const key of [...GUEST_DETAIL_FIELDS, ...extra]) if (data?.[key] !== undefined) out[key] = data[key];
@@ -561,12 +562,13 @@ export const inviteeService = {
 
     // Header matching (same rules as the frontend preview in utils/inviteeSheet.ts)
     const wanted = wantedGuestDetails((event as any).cardInfo, (event as any).cardDisplay);
-    let nameColIdx = -1, emailColIdx = -1, mobileColIdx = -1, companyColIdx = -1, identityColIdx = -1, secondIdentityColIdx = -1, guestsColIdx = -1;
+    const usesFood = await eventPrintsFood(event);
+    let nameColIdx = -1, emailColIdx = -1, mobileColIdx = -1, companyColIdx = -1, identityColIdx = -1, secondIdentityColIdx = -1, guestsColIdx = -1, foodColIdx = -1;
     let looseName = -1, looseEmail = -1, looseMobile = -1;
     const sessionColMap = new Map<number, string>();
     const firstRowCols = nonBlankRows[0].map((c: any) => cleanCellValue(c).toLowerCase());
     const isHeaderPresent = firstRowCols.some(
-      (col: string) => col.includes('name') || col.includes('email') || col.includes('mobile') || col.includes('phone') || col.includes('company') || meaningsOf(col).length > 0 || isGuestCountHeader(col)
+      (col: string) => (usesFood && isFoodHeader(col)) || col.includes('name') || col.includes('email') || col.includes('mobile') || col.includes('phone') || col.includes('company') || meaningsOf(col).length > 0 || isGuestCountHeader(col)
     );
     if (isHeaderPresent) {
       firstRowCols.forEach((colStr: string, colIdx: number) => {
@@ -575,6 +577,7 @@ export const inviteeService = {
         const customSecond = String((event as any).cardInfo?.secondaryIdentityLabel || '').trim().toLowerCase();
         // checked first: "No of Guests" would otherwise be read as the guest's name
         if (isGuestCountHeader(colStr)) { if (guestsColIdx === -1) guestsColIdx = colIdx; return; }
+        if (usesFood && isFoodHeader(colStr)) { if (foodColIdx === -1) foodColIdx = colIdx; return; }
         if (colStr === 'second identity' || (customSecond && colStr === customSecond)) secondIdentityColIdx = colIdx;
         else if (colStr.includes('identity') || colStr.includes('designation') || (customIdentity && colStr === customIdentity)) identityColIdx = colIdx;
         // a heading is read by what it means: "Ph No", "Telephone" and "Contact no" are the mobile column, "Guest" the name column
@@ -600,7 +603,7 @@ export const inviteeService = {
       if (mobileColIdx === -1) mobileColIdx = looseMobile;
       // A card detail the event asks for may sit under a heading of the organizer's own (e.g. "Employee ID" or "Department"): the
       // columns nobody else claimed fill the asked-for primary / secondary slot in sheet order, so the card never prints a blank line
-      const taken = new Set<number>([nameColIdx, emailColIdx, mobileColIdx, companyColIdx, identityColIdx, secondIdentityColIdx, guestsColIdx, ...sessionColMap.keys()]);
+      const taken = new Set<number>([nameColIdx, emailColIdx, mobileColIdx, companyColIdx, identityColIdx, secondIdentityColIdx, guestsColIdx, foodColIdx, ...sessionColMap.keys()]);
       const extras = firstRowCols.map((c: string, i: number) => (c && !taken.has(i) && !isGuestCountHeader(c) ? i : -1)).filter((i: number) => i !== -1);
       for (const idx of extras) {
         if (wanted.identity && identityColIdx === -1) identityColIdx = idx;
@@ -613,6 +616,7 @@ export const inviteeService = {
     if (!wanted.company) companyColIdx = -1;
     if (!wanted.identity) identityColIdx = -1;
     if (!wanted.identity2) secondIdentityColIdx = -1;
+    if (!usesFood) foodColIdx = -1;
 
     const dataRows = isHeaderPresent ? nonBlankRows.slice(1) : nonBlankRows;
     // A sheet with only its heading row has nothing to import. Refuse it before anything is read or written, so a Replace can never be
@@ -626,6 +630,10 @@ export const inviteeService = {
     // How many people each pass admits is asked of every list: without the column nothing is imported
     if (guestsColIdx === -1) {
       throw { statusCode: 400, code: 'GUEST_COUNT_COLUMN_MISSING', message: `The sheet needs a "${GUEST_COUNT_HEADER}" column (how many people each guest's pass admits, 1 to ${MAX_GUESTS_PER_PASS}). Download the sample Excel and use its column names.` };
+    }
+    // the Rotary card prints each guest's food: its sheet needs the column too
+    if (usesFood && foodColIdx === -1) {
+      throw { statusCode: 400, code: 'FOOD_COLUMN_MISSING', message: `The sheet needs a "${FOOD_HEADER}" column (Veg, Non-Veg or None for each guest): the card prints it. Download the sample Excel and use its column names.` };
     }
     results.totalRows = dataRows.filter(holdsGuest).length;
     const cell = (row: any[], idx: number) => (idx !== -1 && row[idx] !== undefined ? cleanCellValue(row[idx]) : '');
@@ -665,6 +673,9 @@ export const inviteeService = {
       const professionalIdentity = cell(row, identityColIdx).slice(0, 100);
       const secondaryIdentity = cell(row, secondIdentityColIdx).slice(0, 100);
 
+      const foodText = cell(row, foodColIdx);
+      const food = usesFood ? parseFoodType(foodText) : null;
+      if (usesFood && !food) { results.rejected++; results.errors.push({ row: rowNum, error: foodText ? `Invalid ${FOOD_HEADER} '${foodText}' (write Veg, Non-Veg or None)` : `${FOOD_HEADER} is required (Veg, Non-Veg or None)` }); continue; }
       if (!name) { results.rejected++; results.errors.push({ row: rowNum, error: 'Name is required' }); continue; }
       if (name.length < 2 || name.length > 100) { results.rejected++; results.errors.push({ row: rowNum, error: `Invalid name '${name}' (must be 2-100 characters)` }); continue; }
       if (email && !isValidEmailFormat(email)) { results.rejected++; results.errors.push({ row: rowNum, error: `Invalid email format '${email}'` }); continue; }
@@ -751,6 +762,7 @@ export const inviteeService = {
         // the number of people the pass admits follows the latest sheet (a family can grow or shrink after it was invited)
         if (guestLimit(existing) !== guestCount) results.notices.push({ row: rowNum, message: `${existing.name}: ${GUEST_COUNT_HEADER} changed from ${guestLimit(existing)} to ${guestCount}` });
         existing.guestCount = guestCount;
+        if (food) (existing as any).foodType = food;
         if (kept.length) results.notices.push({ row: rowNum, message: `Matches ${existing.name}; kept the existing ${kept.join(', ')}` });
         existing.sessionAccess = [...access.entries()].map(([sessionId, allowed]) => ({ sessionId: new mongoose.Types.ObjectId(sessionId), allowed })) as any;
         if (!dryRun) await existing.save();
@@ -765,6 +777,7 @@ export const inviteeService = {
           company: company || undefined,
           professionalIdentity: professionalIdentity || undefined,
           secondaryIdentity: secondaryIdentity || undefined,
+          foodType: food || undefined,
           guestCount,
           sessionAccess: rowAccess.map((a) => ({ sessionId: new mongoose.Types.ObjectId(a.sessionId), allowed: a.allowed })),
           invitationStatus: InvitationStatus.PENDING,

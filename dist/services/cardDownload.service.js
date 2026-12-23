@@ -183,14 +183,16 @@ async function writePartZip(actor, event, guests, firstIndex, out, onGuest, form
         pdf.setTitle(`${event.title}: ${g.name}`);
         pdf.setCreator('EventQRapp');
         const img = await pdf.embedJpg(jpg);
-        if (format === 'WEB_PDF') {
+        // a card made for 9 x 14 cm (the Rotary card) is that size in both PDFs; the other designs' screen copy keeps the card's own shape
+        const isNineByFourteen = Math.abs((meta.width || 1) / (meta.height || 1) - exports.PRINT_PAGE.width / exports.PRINT_PAGE.height) < 0.005;
+        if (format === 'WEB_PDF' && !isNineByFourteen) {
             // the screen copy keeps the card's own shape
             const pageW = (pxW / scale) * PT_PER_PX;
             const pageH = (pxH / scale) * PT_PER_PX;
             pdf.addPage([pageW, pageH]).drawImage(img, { x: 0, y: 0, width: pageW, height: pageH });
         }
         else {
-            // print: always 9 × 14 cm. The whole card is fitted inside (never stretched or cut), and any margin continues the card's own edge.
+            // print (and the screen copy of a 9 × 14 cm card): always 9 × 14 cm. The whole card is fitted inside (never stretched or cut), and any margin continues the card's own edge.
             const { width: pageW, height: pageH } = exports.PRINT_PAGE;
             const fit = Math.min(pageW / pxW, pageH / pxH);
             const w = pxW * fit;

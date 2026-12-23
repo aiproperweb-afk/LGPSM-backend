@@ -28,3 +28,15 @@ it('draws a 9 x 14 cm card with the guest, the QR code and the number, and close
   expect((await sharp(long).metadata()).height).toBe(1653);
   if (process.env.CARD_SAMPLE) fs.writeFileSync(process.env.CARD_SAMPLE.replace('.png', '-long.png'), long);
 });
+
+it('draws the badge from the secondary information and the food mark, each only when there is something to show', async () => {
+  const withBoth = await renderRotaryCard({ ...ROTARY_SAMPLE, food: 'NON_VEG', secondary: 'Past District Governor' });
+  const without = await renderRotaryCard({ ...ROTARY_SAMPLE, food: undefined, secondary: '' });
+  const none = await renderRotaryCard({ ...ROTARY_SAMPLE, food: 'NONE' });
+  expect(Buffer.compare(withBoth, without)).not.toBe(0);
+  expect(Buffer.compare(none, without)).not.toBe(0);
+  if (process.env.CARD_SAMPLE) {
+    fs.writeFileSync(process.env.CARD_SAMPLE.replace('.png', '-nonveg.png'), withBoth);
+    fs.writeFileSync(process.env.CARD_SAMPLE.replace('.png', '-bare.png'), without);
+  }
+});

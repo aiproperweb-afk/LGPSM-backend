@@ -21,6 +21,9 @@ const SAMPLE = {
  * value for it — nothing is invented. `guest` null means a preview with no real guest: the design's sample labels.
  */
 function cardGuestLines(guest, cardInfo, cardDisplay) {
+    return { ...guestTextLines(guest, cardInfo, cardDisplay), ...(guest?.foodType ? { food: guest.foodType } : {}) };
+}
+function guestTextLines(guest, cardInfo, cardDisplay) {
     const legacy = cardDisplay?.inviteeName === undefined;
     if (!legacy)
         return guestLinesWithNameChoice(guest, cardInfo, cardDisplay.inviteeName !== false);

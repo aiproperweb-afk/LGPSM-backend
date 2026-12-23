@@ -33,6 +33,7 @@ interface GuestDetails {
   company?: string;
   professionalIdentity?: string;
   secondaryIdentity?: string;
+  foodType?: 'VEG' | 'NON_VEG' | 'NONE' | null;
 }
 
 /**
@@ -40,7 +41,11 @@ interface GuestDetails {
  * company). With a choice, each line carries the chosen detail, or stays empty when unticked or when the guest has no
  * value for it — nothing is invented. `guest` null means a preview with no real guest: the design's sample labels.
  */
-export function cardGuestLines(guest: GuestDetails | null, cardInfo?: CardInfo | null, cardDisplay?: { inviteeName?: boolean } | null): { name: string; companyName: string } {
+export function cardGuestLines(guest: GuestDetails | null, cardInfo?: CardInfo | null, cardDisplay?: { inviteeName?: boolean } | null): { name: string; companyName: string; food?: 'VEG' | 'NON_VEG' | 'NONE' } {
+  return { ...guestTextLines(guest, cardInfo, cardDisplay), ...(guest?.foodType ? { food: guest.foodType } : {}) };
+}
+
+function guestTextLines(guest: GuestDetails | null, cardInfo?: CardInfo | null, cardDisplay?: { inviteeName?: boolean } | null): { name: string; companyName: string } {
   const legacy = cardDisplay?.inviteeName === undefined;
   if (!legacy) return guestLinesWithNameChoice(guest, cardInfo, cardDisplay!.inviteeName !== false);
   return legacyGuestLines(guest, cardInfo);

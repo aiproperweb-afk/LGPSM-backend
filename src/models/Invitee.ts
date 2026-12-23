@@ -39,6 +39,8 @@ export interface IInvitee extends Document {
   professionalIdentity?: string;
   /** A second custom detail, when both card lines carry one */
   secondaryIdentity?: string;
+  /** The guest's food, for cards that print it (the Rotary card): the sheet's "Food" column */
+  foodType?: 'VEG' | 'NON_VEG' | 'NONE';
   company?: string;
   sessionAccess: ISessionAccess[];
   qrTokenHash?: string;
@@ -106,6 +108,7 @@ const InviteeSchema: Schema = new Schema(
     companyName: { type: String, trim: true },
     professionalIdentity: { type: String, trim: true, maxlength: 100 },
     secondaryIdentity: { type: String, trim: true, maxlength: 100 },
+    foodType: { type: String, enum: ['VEG', 'NON_VEG', 'NONE'] },
     company: { type: String, trim: true },
     sessionAccess: { type: [SessionAccessSchema], default: [] },
     qrTokenHash: { type: String },

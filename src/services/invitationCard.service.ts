@@ -31,6 +31,8 @@ export interface InvitationCardData {
     name: string;
     companyName?: string;
     employeeId?: string;
+    /** VEG, NON_VEG or NONE: printed as a mark at the bottom of designs that carry one */
+    food?: 'VEG' | 'NON_VEG' | 'NONE' | null;
   };
   event: {
     id?: string;
@@ -512,7 +514,7 @@ export const invitationCardService = {
       const input = await columnCardInput(data);
       const dated = cardDisplayOf(data.cardDisplay).dateTime;
       // (a preview has no guest pass yet: it shows where the number will be)
-      return renderRotaryCard({ ...input, startIso: dated ? data.event.startIso : undefined, endIso: dated ? data.event.endIso : undefined, cardNumber: data.cardNumber ?? (data.isPreview ? ROTARY_SAMPLE.cardNumber : undefined) });
+      return renderRotaryCard({ ...input, secondary: input.secondary || (data.isPreview ? 'Secondary information' : ''), food: data.invitee?.food ?? (data.isPreview ? 'VEG' : undefined), startIso: dated ? data.event.startIso : undefined, endIso: dated ? data.event.endIso : undefined, cardNumber: data.cardNumber ?? (data.isPreview ? ROTARY_SAMPLE.cardNumber : undefined) });
     }
     if (isThemedDesign(data.cardDesign) && !data.designSpec) return renderThemedCard(data.cardDesign, await columnCardInput(data));
     if (data.designSpec) {
