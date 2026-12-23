@@ -30,12 +30,12 @@ const FOOD_COLOUR: Record<RotaryFood, string | null> = { VEG: '#13A04B', NON_VEG
 /** the food mark's box, under the QR code's number */
 const FOOD = { x: 492, y: 1428, size: 80 };
 
-/** A calendar (for the dates) and a map pin (for the venue), in the card's ink, drawn in a 40 x 40 box at (x, y) */
+/** The calendar and the map pin of the Figma design (frames 905:2 and 905:7, red like the badge): each sits in its own frame, 45 x 45 and 27 x 34.8 */
+const ICON_GRADIENT = (id: string, cx: number, cy: number, r: number) => `<defs><radialGradient id="${id}" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(${cx} ${cy}) scale(${r})"><stop stop-color="#E51311"/><stop offset="1" stop-color="#7E0907"/></radialGradient></defs>`;
 const calendarIcon = (x: number, y: number) =>
-  `<g transform="translate(${x} ${y})" fill="none" stroke="${INK}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="8.5" width="31" height="27" rx="4.5"/><path d="M4.5 17.5h31M12.5 4.5v8M27.5 4.5v8"/><g fill="${INK}" stroke="none"><rect x="10.5" y="22.5" width="5" height="5" rx="1"/><rect x="17.5" y="22.5" width="5" height="5" rx="1"/><rect x="24.5" y="22.5" width="5" height="5" rx="1"/></g></g>`;
+  `<g transform="translate(${round2(x + 5.6)} ${round2(y + 3.75)})">${ICON_GRADIENT('calFill', 16.9046, 18.7575, 17.8429)}<path d="M28.1471 3.75H26.2941V1.89706C26.2941 0.882353 25.4559 0 24.3971 0C23.3824 0 22.5 0.838235 22.5 1.89706V3.75H11.2941V1.89706C11.2941 0.882353 10.4559 0 9.39706 0C8.33824 0 7.54412 0.838235 7.54412 1.89706V3.75H5.64706C2.55882 3.75 0 6.26471 0 9.39706V31.8971C0 34.9853 2.51471 37.5441 5.64706 37.5441H28.1471C31.2353 37.5441 33.7941 35.0294 33.7941 31.8971V9.39706C33.7941 6.26471 31.2794 3.75 28.1471 3.75ZM9.39706 28.1471C8.38235 28.1471 7.5 27.3088 7.5 26.25C7.5 25.2353 8.33824 24.3529 9.39706 24.3529C10.4559 24.3529 11.2941 25.2353 11.2941 26.25C11.2941 27.3088 10.4559 28.1471 9.39706 28.1471ZM24.3971 28.1471H16.8971C15.8824 28.1471 15 27.3088 15 26.25C15 25.2353 15.8382 24.3529 16.8971 24.3529H24.3971C25.4118 24.3529 26.2941 25.1912 26.2941 26.25C26.2941 27.3088 25.4559 28.1471 24.3971 28.1471ZM30.0441 16.8971H3.79412V9.39706C3.79412 8.38235 4.63235 7.5 5.69118 7.5H7.58824V9.39706C7.58824 10.4118 8.42647 11.2941 9.4853 11.2941C10.5441 11.2941 11.3824 10.4559 11.3824 9.39706V7.5H22.6324V9.39706C22.6324 10.4118 23.4706 11.2941 24.5294 11.2941C25.5441 11.2941 26.4265 10.4559 26.4265 9.39706V7.5H28.3235C29.3382 7.5 30.2206 8.33824 30.2206 9.39706V16.8971H30.0441Z" fill="url(#calFill)"/></g>`;
 const pinIcon = (x: number, y: number) =>
-  `<g transform="translate(${x} ${y})"><path d="M20 38C20 38 6.5 25 6.5 15.5a13.5 13.5 0 0 1 27 0C33.5 25 20 38 20 38z" fill="${INK}"/><circle cx="20" cy="15.5" r="5.2" fill="#FBEFD9"/></g>`;
-const CENTRE = ROTARY_WIDTH / 2;
+  `<g transform="translate(${x} ${y})">${ICON_GRADIENT('pinFill', 13.4921, 17.3958, 15.5666)}<path d="M13.4793 0C6.03675 0 0 6.03675 0 13.4793C0 20.7565 12.4456 33.9877 12.9832 34.5666C13.1072 34.6907 13.3139 34.7734 13.4793 34.7734C13.6447 34.7734 13.8515 34.6907 13.9755 34.5666C14.513 34.0291 26.9587 20.7565 26.9587 13.4793C27 6.03675 20.9219 0 13.4793 0ZM13.4793 19.2266C10.2956 19.2266 7.73201 16.6631 7.73201 13.4793C7.73201 10.2956 10.2956 7.73201 13.4793 7.73201C16.6631 7.73201 19.2266 10.2956 19.2266 13.4793C19.2266 16.6631 16.6631 19.2266 13.4793 19.2266Z" fill="url(#pinFill)"/></g>`;const CENTRE = ROTARY_WIDTH / 2;
 export const ROTARY_SAMPLE = { title: 'District 3240 Muktodhara', primary: 'Abhiroop Guha Thakura', location: 'Sonajhuri, Shantiniketan', secondary: 'Rotarian', food: 'VEG' as const, startIso: '2027-01-08T04:30:00.000Z', endIso: '2027-01-10T12:30:00.000Z', cardNumber: 'E00001' };
 
 const ordinal = (d: number) => (d % 10 === 1 && d !== 11 ? 'ST' : d % 10 === 2 && d !== 12 ? 'ND' : d % 10 === 3 && d !== 13 ? 'RD' : 'TH');
@@ -64,8 +64,9 @@ export function rotaryDates(startIso?: string | Date | null, endIso?: string | D
   return [...first, { text: ' – ' }, ...day(b.d), { text: ` ${month(b.m)} ${b.y}` }];
 }
 
-const ICON = 40;
-const GAP = 14;
+// the design's frames: the calendar's is 45 wide and 14 before the dates, the pin's 27 wide and 9 before the venue
+const CAL = { w: 45, gap: 14 };
+const PIN = { w: 27, gap: 9 };
 /** The width a line of text really takes: it is drawn alone and its edges trimmed (more exact than adding up glyph widths when raised letters and tracking are involved) */
 async function inkWidth(attrs: string, inner: string): Promise<number> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="160"><text x="60" y="110" ${attrs}>${inner}</text></svg>`;
@@ -118,20 +119,20 @@ export async function renderRotaryCard(input: RotaryCardInput): Promise<Buffer> 
     const spans = dates.map((p) => (p.small ? `<tspan font-size="29" dy="-13">${p.text}</tspan><tspan dy="13">&#8203;</tspan>` : p.text.startsWith(' ') ? `<tspan dx="11">${p.text.slice(1)}</tspan>` : `<tspan>${p.text}</tspan>`)).join('');
     // a calendar stands before the dates; the two are centred together
     const width = await inkWidth(`font-family="${fontStack('Libre Bodoni')}" font-weight="700" font-size="44" xml:space="preserve"`, spans);
-    const total = ICON + GAP + width;
-    svg.push(calendarIcon(round2(CENTRE - total / 2), 821));
-    svg.push(`<text x="${round2(CENTRE + (ICON + GAP) / 2)}" y="857" text-anchor="middle" font-family="${fontStack('Libre Bodoni')}" font-weight="700" font-size="44" fill="${INK}" xml:space="preserve">${spans}</text>`);
+    const total = CAL.w + CAL.gap + width;
+    svg.push(calendarIcon(round2(CENTRE - total / 2), 819));
+    svg.push(`<text x="${round2(CENTRE + (CAL.w + CAL.gap) / 2)}" y="857" text-anchor="middle" font-family="${fontStack('Libre Bodoni')}" font-weight="700" font-size="44" fill="${INK}" xml:space="preserve">${spans}</text>`);
   }
 
   const venue = clean(input.location).toLocaleUpperCase();
   if (venue) {
     const w = await fit(venue, 'Mulish', 700, 41, 24, 2, 860, -0.8);
     const widest = Math.max(...(await Promise.all(w.lines.map((l) => inkWidth(`font-family="${fontStack('Mulish')}" font-weight="700" font-size="${w.size}" letter-spacing="-0.8"`, escapeXml(l))))));
-    const shift = (ICON + GAP) / 2;
+    const shift = (PIN.w + PIN.gap) / 2;
     const first = w.lines.length > 1 ? 908 : 927;
     w.lines.forEach((line, i) => svg.push(`<text x="${round2(CENTRE + shift)}" y="${first + i * w.size}" text-anchor="middle" font-family="${fontStack('Mulish')}" font-weight="700" font-size="${w.size}" letter-spacing="-0.8" fill="${INK}">${escapeXml(line)}</text>`));
     // a map pin stands before the venue, level with its first line
-    svg.push(pinIcon(round2(CENTRE + shift - widest / 2 - GAP - ICON), first - 31));
+    svg.push(pinIcon(round2(CENTRE + shift - widest / 2 - PIN.gap - PIN.w), round2(first - 32.8)));
   }
 
   if (input.qr) {
