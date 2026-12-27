@@ -49,6 +49,8 @@ const Session_1 = require("../models/Session");
 const mongoose_1 = __importDefault(require("mongoose"));
 const xlsx = __importStar(require("xlsx"));
 const cardInfo_1 = require("../utils/cardInfo");
+const importSlots_1 = require("../utils/importSlots");
+const saveGuests_1 = require("../utils/saveGuests");
 const foodType_1 = require("../utils/foodType");
 const eventAccess_1 = require("../utils/eventAccess");
 const Session_2 = require("../models/Session");
@@ -459,7 +461,8 @@ exports.inviteeService = {
      */
     async processExcelImport(eventId, organizerId, fileBuffer, options = {}) {
         // one import (or restore) per event at a time: the duplicate checks read the list and then write to it
-        return (0, inviteeSet_service_1.withEventLock)(eventId, () => exports.inviteeService.runExcelImport(eventId, organizerId, fileBuffer, options));
+        // (the turn is taken inside the event's own queue, so uploads waiting for the same event do not hold a place others could use)
+        return (0, inviteeSet_service_1.withEventLock)(eventId, () => importSlots_1.importSlots.run(fileBuffer.length, () => exports.inviteeService.runExcelImport(eventId, organizerId, fileBuffer, options)));
     },
     async runExcelImport(eventId, organizerId, fileBuffer, options = {}) {
         const mode = options.mode === InviteeSet_1.ImportMode.APPEND ? InviteeSet_1.ImportMode.APPEND : InviteeSet_1.ImportMode.REPLACE;
@@ -672,7 +675,12 @@ exports.inviteeService = {
         const toInsert = [];
         // A session's list holds everyone in its file, also people the event already had (they are not copied, the list shares them)
         const sessionOwnLists = targetSession ? await InviteeSet_1.InviteeSet.find({ eventId, sessionId: targetSession._id, removedAt: null }).lean() : [];
+        const ownListIds = new Set(sessionOwnLists.map((l) => String(l._id)));
+        const ownListMembers = new Set(sessionOwnLists.flatMap((l) => (l.memberIds || []).map(String)));
+        const inSessionLists = (inv) => ownListIds.has((0, inviteeSet_service_1.setKeyOf)(inv)) || ownListMembers.has(String(inv._id));
         const shared = [];
+        // guests already on the event whose details or access this file changes: written together once every row has been read
+        const changedGuests = [];
         for (let i = 0; i < dataRows.length; i++) {
             const row = dataRows[i];
             if (!holdsGuest(row))
@@ -764,7 +772,7 @@ exports.inviteeService = {
             }
             if (existing) {
                 matchedIds.add(String(existing._id));
-                if (targetSession && !sessionOwnLists.some((l) => (0, inviteeSet_service_1.listHolds)(l, existing)))
+                if (targetSession && !inSessionLists(existing))
                     shared.push(existing._id);
                 if (hasHistory(existing) || inLockedSet(existing))
                     results.alreadyInvited++;
@@ -826,8 +834,7 @@ exports.inviteeService = {
                 if (kept.length)
                     results.notices.push({ row: rowNum, message: `Matches ${existing.name}; kept the existing ${kept.join(', ')}` });
                 existing.sessionAccess = [...access.entries()].map(([sessionId, allowed]) => ({ sessionId: new mongoose_1.default.Types.ObjectId(sessionId), allowed }));
-                if (!dryRun)
-                    await existing.save();
+                changedGuests.push(existing);
                 results.updated++;
             }
             else {
@@ -848,6 +855,8 @@ exports.inviteeService = {
                 });
             }
         }
+        if (!dryRun)
+            await (0, saveGuests_1.saveGuests)(changedGuests);
         // A file where every row was rejected must not wipe the current list
         if (matchedIds.size === 0 && toInsert.length === 0) {
             return results;
@@ -944,6 +953,7 @@ exports.inviteeService = {
                 const sid = String(targetSession._id);
                 const otherOwnSessions = ownSessionIds.filter((id) => id !== sid);
                 const toArchive = [];
+                const leaving = [];
                 for (const inv of notInFile) {
                     const access = (inv.sessionAccess || []).map((sa) => ({ sessionId: String(sa.sessionId), allowed: sa.allowed }));
                     const wasAllowed = access.length === 0 || access.some((a) => a.sessionId === sid && a.allowed);
@@ -957,11 +967,12 @@ exports.inviteeService = {
                     }
                     else {
                         inv.sessionAccess = remaining.map((a) => ({ sessionId: new mongoose_1.default.Types.ObjectId(a.sessionId), allowed: a.allowed }));
-                        if (!dryRun)
-                            await inv.save();
+                        leaving.push(inv);
                         results.removed++;
                     }
                 }
+                if (!dryRun)
+                    await (0, saveGuests_1.saveGuests)(leaving);
                 await archive(toArchive);
             }
             else {
