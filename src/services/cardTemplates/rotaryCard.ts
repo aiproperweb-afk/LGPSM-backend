@@ -24,8 +24,13 @@ export type RotaryFood = 'VEG' | 'NON_VEG' | 'NONE';
 
 const INK = '#670705';
 // the red badge under the guest's name (Figma "ROTARIAN 1", its lettering left out: the text on it is the guest's secondary information)
-const BADGE = { x: 260, y: 732, w: 543.839, h: 72 };
-const BADGE_SVG = `<svg x="${BADGE.x}" y="${BADGE.y}" width="${BADGE.w}" height="${BADGE.h}" viewBox="0 0 543.839 72" overflow="visible"><defs><radialGradient id="badgeFill" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(271.94 36.1083) scale(246.916 328.399)"><stop stop-color="#E51311"/><stop offset="1" stop-color="#7E0907"/></radialGradient><linearGradient id="badgeEdge" x1="318.501" y1="151.304" x2="225.337" y2="-79.3038" gradientUnits="userSpaceOnUse"><stop offset="0.2" stop-color="#FFC60A"/><stop offset="0.25" stop-color="#FCF1E2"/><stop offset="0.92" stop-color="#FDF9E9"/><stop offset="0.96" stop-color="#FB9C03"/></linearGradient></defs><path d="M507.859 2.07493H35.9793C17.2544 2.07493 2.07493 17.2544 2.07493 35.9792V36.0207C2.07493 54.7456 17.2544 69.9251 35.9793 69.9251H507.859C526.584 69.9251 541.764 54.7456 541.764 36.0207V35.9792C541.764 17.2544 526.584 2.07493 507.859 2.07493Z" fill="url(#badgeFill)" stroke-width="4.14986" stroke-miterlimit="10" stroke="url(#badgeEdge)"/></svg>`;
+// the badge hugs its text: this much room on each side of it, never narrower than two heights and never wider than the card's clear space
+const BADGE = { y: 732, h: 72, pad: 44, min: 144, max: 920 };
+/** The pill at any width, centred on the card; its two gradients stretch with it (their numbers are Figma's, for the 543.839 wide frame) */
+const badgeSvg = (width: number) => {
+  const k = width / 543.839;
+  return `<svg x="${round2(CENTRE - width / 2)}" y="${BADGE.y}" width="${width}" height="${BADGE.h}" overflow="visible"><defs><radialGradient id="badgeFill" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(${round2(width / 2)} 36.1083) scale(${round2(246.916 * k)} 328.399)"><stop stop-color="#E51311"/><stop offset="1" stop-color="#7E0907"/></radialGradient><linearGradient id="badgeEdge" x1="${round2(318.501 * k)}" y1="151.304" x2="${round2(225.337 * k)}" y2="-79.3038" gradientUnits="userSpaceOnUse"><stop offset="0.2" stop-color="#FFC60A"/><stop offset="0.25" stop-color="#FCF1E2"/><stop offset="0.92" stop-color="#FDF9E9"/><stop offset="0.96" stop-color="#FB9C03"/></linearGradient></defs><rect x="2.07493" y="2.07493" width="${round2(width - 4.14986)}" height="67.85" rx="33.925" fill="url(#badgeFill)" stroke="url(#badgeEdge)" stroke-width="4.14986"/></svg>`;
+};
 const FOOD_COLOUR: Record<RotaryFood, string | null> = { VEG: '#13A04B', NON_VEG: '#D3201B', NONE: null };
 /** the food mark's box, under the QR code's number */
 const FOOD = { x: 492, y: 1428, size: 80 };
@@ -95,11 +100,12 @@ export async function renderRotaryCard(input: RotaryCardInput): Promise<Buffer> 
   // the badge under the name carries the guest's secondary information (Figma has "ROTARIAN" there); with nothing to say there is no badge
   const badge = clean(input.secondary).toLocaleUpperCase();
   if (badge) {
-    svg.push(BADGE_SVG);
     // short words (ROTARIAN) are widely spaced as in the design; a longer line is set closer so it keeps its size
     const wide = badge.length <= 12;
-    const w = await fit(badge, 'Mulish', 600, 38, 18, 1, 480, wide ? 11 : 5);
+    const w = await fit(badge, 'Mulish', 600, 38, 18, 1, BADGE.max - 2 * BADGE.pad, wide ? 11 : 5);
     const spacing = Math.max(2, Math.round(w.size * (wide ? 0.3 : 0.13)));
+    const ink = await inkWidth(`font-family="${fontStack('Mulish')}" font-weight="600" font-size="${w.size}" letter-spacing="${spacing}"`, escapeXml(w.lines[0]));
+    svg.push(badgeSvg(Math.min(BADGE.max, Math.max(BADGE.min, Math.ceil(ink) + 2 * BADGE.pad))));
     // (the space after the last letter is part of the spacing: the text is nudged back to the middle)
     svg.push(text(escapeXml(w.lines[0]), round2(BADGE.y + 36 + w.size * 0.35), 'Mulish', 600, w.size, ` letter-spacing="${spacing}" dx="${spacing / 2}"`, '#ffffff'));
   }
