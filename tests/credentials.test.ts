@@ -250,7 +250,7 @@ describe('P4 — individual access pass: revoke, replace, history', () => {
       await settle();
       const n: any = await PassNotice.findOne({ inviteeId: guests.wes.inv._id }).lean();
       expect(n.whatsapp.status).toBe('UNAVAILABLE');
-      expect(n.whatsapp.failureReason).toMatch(/not (configured|set up)/i);
+      expect(n.whatsapp.failureReason).toMatch(/not available right now/i);
       expect((await listStatus('wes')).credentialStatus).toBe('REVOKED');
     });
 

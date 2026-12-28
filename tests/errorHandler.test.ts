@@ -13,7 +13,7 @@ describe('central error handler', () => {
   it.each([
     [{ name: 'CastError', path: '_id', message: 'Cast failed' }, 400, 'Invalid _id format'],
     [{ name: 'ValidationError', message: 'Title is required' }, 400, 'Title is required'],
-    [{ name: 'ZodError', issues: [{ path: ['email'], message: 'Invalid email' }] }, 400, 'Validation failed: email: Invalid email'],
+    [{ name: 'ZodError', issues: [{ path: ['email'], message: 'Invalid email' }] }, 400, 'Invalid email'],
     [{ name: 'JsonWebTokenError', message: 'invalid signature' }, 401, 'Invalid or expired token'],
     [{ code: 11000, message: 'duplicate key' }, 409, 'A record with the same unique value already exists'],
     [{ type: 'entity.too.large', message: 'body too large' }, 413, 'Request body is too large'],

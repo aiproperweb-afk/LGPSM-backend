@@ -1,3 +1,4 @@
+import { friendlyErrors } from './middlewares/friendlyErrors';
 import { requestId } from './middlewares/requestId';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -44,6 +45,7 @@ app.use(helmet());
 // already compressed (the card zips) are left alone by the middleware's own content-type check.
 app.use(compression({ threshold: 1024 }));
 app.use(requestId);
+app.use(friendlyErrors);
 // Per-request logging (method, path, status, response time). Silenced during
 // the test suite so Jest output stays readable.
 if (env.NODE_ENV !== 'test') {

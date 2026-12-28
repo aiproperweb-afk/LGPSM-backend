@@ -36,6 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+const friendlyErrors_1 = require("./middlewares/friendlyErrors");
 const requestId_1 = require("./middlewares/requestId");
 const express_1 = __importDefault(require("express"));
 const mongoose_1 = __importDefault(require("mongoose"));
@@ -78,6 +79,7 @@ app.use((0, helmet_1.default)());
 // already compressed (the card zips) are left alone by the middleware's own content-type check.
 app.use((0, compression_1.default)({ threshold: 1024 }));
 app.use(requestId_1.requestId);
+app.use(friendlyErrors_1.friendlyErrors);
 // Per-request logging (method, path, status, response time). Silenced during
 // the test suite so Jest output stays readable.
 if (env_1.env.NODE_ENV !== 'test') {

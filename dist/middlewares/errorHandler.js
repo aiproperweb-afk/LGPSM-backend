@@ -3,9 +3,11 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.errorHandler = exports.isDatabaseOutage = void 0;
 exports.notFoundHandler = notFoundHandler;
 const env_1 = require("../config/env");
+const friendlyError_1 = require("../utils/friendlyError");
 function notFoundHandler(req, res) {
     res.status(404).json({ success: false, message: 'Route not found' });
 }
+const LIBRARY_WORDING = /^(Required|Invalid( input| enum value| url| uuid| date| literal value)?)$|^Expected |received |^Unrecognized key|^(String|Array|Number) must |Invalid enum value|Invalid discriminator/;
 const DATABASE_OUTAGE_ERRORS = new Set(['MongoServerSelectionError', 'MongooseServerSelectionError', 'MongoNetworkError', 'MongoNetworkTimeoutError', 'MongoNotConnectedError', 'MongoTopologyClosedError', 'MongoWaitQueueTimeoutError']);
 const isDatabaseOutage = (err) => DATABASE_OUTAGE_ERRORS.has(String(err.name)) || /buffering timed out/.test(String(err.message));
 exports.isDatabaseOutage = isDatabaseOutage;
@@ -21,10 +23,9 @@ function resolveStatus(err) {
         return { statusCode: 400, message: err.message || 'Validation failed' };
     }
     if (err.name === 'ZodError') {
-        const issues = err.issues
-            ?.map((issue) => `${issue.path?.join('.') || 'input'}: ${issue.message || 'Invalid value'}`)
-            .join('; ');
-        return { statusCode: 400, message: issues ? `Validation failed: ${issues}` : 'Validation failed' };
+        // the checks' own sentences are kept; the library's wording ("Required", "Expected string, received number") and field paths are not
+        const own = (err.issues || []).map((issue) => String(issue.message || '')).filter((m) => m && !LIBRARY_WORDING.test(m));
+        return { statusCode: 400, message: own.length ? [...new Set(own)].join('. ') : (0, friendlyError_1.messageForStatus)(400) };
     }
     if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError' || err.message === 'Invalid token type') {
         return { statusCode: 401, message: 'Invalid or expired token' };

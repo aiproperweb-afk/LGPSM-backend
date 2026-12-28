@@ -1,3 +1,4 @@
+import { friendlyError } from '../utils/friendlyError';
 import mongoose from 'mongoose';
 import { escapeHtml } from '../utils/html';
 import { CancellationNotice, INoticeChannel } from '../models/CancellationNotice';
@@ -196,9 +197,9 @@ const noticeService = {
       return { state: 'SENT', messageId };
     } catch (err: any) {
       const msg = String(err?.message || '');
-      if (msg === 'PROVIDER_NOT_CONFIGURED') return { state: 'UNAVAILABLE', reason: 'Email provider is not configured' };
+      if (msg === 'PROVIDER_NOT_CONFIGURED') return { state: 'UNAVAILABLE', reason: 'Email is not available right now' };
       if (key === 'whatsapp' && /^(WHATSAPP_CONFIG_MISSING|WHATSAPP_CANCELLATION_TEMPLATE_NOT_CONFIGURED)/.test(msg)) return { state: 'UNAVAILABLE', reason: describeWhatsAppError(msg) };
-      return { state: 'FAILED', reason: key === 'whatsapp' ? describeWhatsAppError(msg) : msg === 'FAILED_TO_SEND_EMAIL' ? 'The email provider did not accept the message' : msg.slice(0, 200) };
+      return { state: 'FAILED', reason: key === 'whatsapp' ? describeWhatsAppError(msg) : msg === 'FAILED_TO_SEND_EMAIL' ? 'The email could not be delivered' : friendlyError(msg, undefined, 'The message could not be sent') };
     }
   },
 

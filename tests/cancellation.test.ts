@@ -214,7 +214,7 @@ describe('P0.3 — event cancellation lifecycle', () => {
       expect(summary.body.data.channels.whatsapp.SENT).toBe(0);
       expect(summary.body.data.channels.email.UNAVAILABLE).toBe(4);
       expect(summary.body.data.channels.whatsapp.UNAVAILABLE).toBe(3);
-      expect(summary.body.data.problems[0].reason).toMatch(/not (configured|set up)/i);
+      expect(summary.body.data.problems[0].reason).toMatch(/not available right now/i);
       expect((await Event.findById(event._id))?.status).toBe(EventStatus.CANCELLED); // the cancellation stands
     });
 

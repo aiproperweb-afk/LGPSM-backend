@@ -193,6 +193,6 @@ export async function detectTextZones(image: Buffer, canvas: { width: number; he
       const spot = frame ?? (await calmSpot(image, canvas, Math.round(0.27 * canvas.width)));
       qr = [{ role: 'qr', x: spot.x, y: spot.y, w: spot.w, h: spot.h, lines: 1, color: '#000000', fontFamily: 'Inter', fontWeight: 400, align: 'center', frame: !!frame }];
     } catch { /* the default place is used */ }
-    return { detected: false, zones: qr, reason: `The picture could not be read automatically (${(err as Error).message}).` };
+    return { detected: false, zones: qr, reason: 'The picture could not be read automatically.' };
   }
 }

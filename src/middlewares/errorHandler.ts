@@ -1,5 +1,6 @@
 import { ErrorRequestHandler, Request, Response, NextFunction } from 'express';
 import { env } from '../config/env';
+import { messageForStatus } from '../utils/friendlyError';
 
 export function notFoundHandler(req: Request, res: Response): void {
   res.status(404).json({ success: false, message: 'Route not found' });
@@ -19,6 +20,7 @@ type ErrorLike = {
   issues?: Array<{ path?: PropertyKey[]; message?: string }>;
 };
 
+const LIBRARY_WORDING = /^(Required|Invalid( input| enum value| url| uuid| date| literal value)?)$|^Expected |received |^Unrecognized key|^(String|Array|Number) must |Invalid enum value|Invalid discriminator/;
 const DATABASE_OUTAGE_ERRORS = new Set(['MongoServerSelectionError', 'MongooseServerSelectionError', 'MongoNetworkError', 'MongoNetworkTimeoutError', 'MongoNotConnectedError', 'MongoTopologyClosedError', 'MongoWaitQueueTimeoutError']);
 export const isDatabaseOutage = (err: ErrorLike) => DATABASE_OUTAGE_ERRORS.has(String(err.name)) || /buffering timed out/.test(String(err.message));
 
@@ -34,10 +36,9 @@ function resolveStatus(err: ErrorLike): { statusCode: number; message: string; c
     return { statusCode: 400, message: err.message || 'Validation failed' };
   }
   if (err.name === 'ZodError') {
-    const issues = err.issues
-      ?.map((issue) => `${issue.path?.join('.') || 'input'}: ${issue.message || 'Invalid value'}`)
-      .join('; ');
-    return { statusCode: 400, message: issues ? `Validation failed: ${issues}` : 'Validation failed' };
+    // the checks' own sentences are kept; the library's wording ("Required", "Expected string, received number") and field paths are not
+    const own = (err.issues || []).map((issue) => String(issue.message || '')).filter((m) => m && !LIBRARY_WORDING.test(m));
+    return { statusCode: 400, message: own.length ? [...new Set(own)].join('. ') : messageForStatus(400) };
   }
   if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError' || err.message === 'Invalid token type') {
     return { statusCode: 401, message: 'Invalid or expired token' };

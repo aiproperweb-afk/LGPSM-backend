@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.cancellationNoticeService = void 0;
 exports.planRecipients = planRecipients;
+const friendlyError_1 = require("../utils/friendlyError");
 const html_1 = require("../utils/html");
 const CancellationNotice_1 = require("../models/CancellationNotice");
 const Event_1 = require("../models/Event");
@@ -181,10 +182,10 @@ const noticeService = {
         catch (err) {
             const msg = String(err?.message || '');
             if (msg === 'PROVIDER_NOT_CONFIGURED')
-                return { state: 'UNAVAILABLE', reason: 'Email provider is not configured' };
+                return { state: 'UNAVAILABLE', reason: 'Email is not available right now' };
             if (key === 'whatsapp' && /^(WHATSAPP_CONFIG_MISSING|WHATSAPP_CANCELLATION_TEMPLATE_NOT_CONFIGURED)/.test(msg))
                 return { state: 'UNAVAILABLE', reason: (0, whatsapp_service_1.describeWhatsAppError)(msg) };
-            return { state: 'FAILED', reason: key === 'whatsapp' ? (0, whatsapp_service_1.describeWhatsAppError)(msg) : msg === 'FAILED_TO_SEND_EMAIL' ? 'The email provider did not accept the message' : msg.slice(0, 200) };
+            return { state: 'FAILED', reason: key === 'whatsapp' ? (0, whatsapp_service_1.describeWhatsAppError)(msg) : msg === 'FAILED_TO_SEND_EMAIL' ? 'The email could not be delivered' : (0, friendlyError_1.friendlyError)(msg, undefined, 'The message could not be sent') };
         }
     },
     /** Audit and in-app alert once a batch has been tried. Counts only: no names, addresses or message content. */

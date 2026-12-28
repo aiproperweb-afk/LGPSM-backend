@@ -1,3 +1,4 @@
+import { friendlyError } from '../utils/friendlyError';
 import QRCode from 'qrcode';
 import { buildInvitationContent } from '../utils/invitationContent';
 import { alertService } from './alert.service';
@@ -422,7 +423,8 @@ export const invitationService = {
           invitation.emailFailureReason = undefined;
         } catch (err: any) {
           emailSuccess = false;
-          emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email provider not configured' : err.message;
+          console.warn(`[email] ${err.message}`);
+          emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : friendlyError(err.message, undefined, 'Email delivery failed');
           invitation.emailStatus = InvitationDeliveryStatus.FAILED;
           invitation.emailFailureReason = emailErrReason;
         }
@@ -778,7 +780,8 @@ export const invitationService = {
           resendInvitation.emailFailureReason = undefined;
         } catch (err: any) {
           emailSuccess = false;
-          emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email provider not configured' : err.message;
+          console.warn(`[email] ${err.message}`);
+          emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : friendlyError(err.message, undefined, 'Email delivery failed');
           resendInvitation.emailStatus = InvitationDeliveryStatus.FAILED;
           resendInvitation.emailFailureReason = emailErrReason;
         }

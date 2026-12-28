@@ -26,7 +26,7 @@ export const removalNoticeService = {
         catch (err: any) {
           const msg = String(err?.message || '');
           out.email = msg === 'PROVIDER_NOT_CONFIGURED' ? 'UNAVAILABLE' : 'FAILED';
-          out.reasons.push(msg === 'PROVIDER_NOT_CONFIGURED' ? 'Email provider is not configured' : 'The email provider did not accept the message');
+          out.reasons.push(msg === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : 'The email could not be delivered');
         }
       }
     }

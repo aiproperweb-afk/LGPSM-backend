@@ -40,6 +40,7 @@ exports.invitationService = exports.SKIPPED_IN_PROGRESS = exports.SKIPPED_PASS_R
 exports.buildFormalInvitationEmailHTML = buildFormalInvitationEmailHTML;
 exports.assertEventCanIssue = assertEventCanIssue;
 exports.channelsForInvitee = channelsForInvitee;
+const friendlyError_1 = require("../utils/friendlyError");
 const qrcode_1 = __importDefault(require("qrcode"));
 const invitationContent_1 = require("../utils/invitationContent");
 const alert_service_1 = require("./alert.service");
@@ -412,7 +413,8 @@ exports.invitationService = {
                 }
                 catch (err) {
                     emailSuccess = false;
-                    emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email provider not configured' : err.message;
+                    console.warn(`[email] ${err.message}`);
+                    emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : (0, friendlyError_1.friendlyError)(err.message, undefined, 'Email delivery failed');
                     invitation.emailStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
                     invitation.emailFailureReason = emailErrReason;
                 }
@@ -758,7 +760,8 @@ exports.invitationService = {
                     }
                     catch (err) {
                         emailSuccess = false;
-                        emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email provider not configured' : err.message;
+                        console.warn(`[email] ${err.message}`);
+                        emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : (0, friendlyError_1.friendlyError)(err.message, undefined, 'Email delivery failed');
                         resendInvitation.emailStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
                         resendInvitation.emailFailureReason = emailErrReason;
                     }

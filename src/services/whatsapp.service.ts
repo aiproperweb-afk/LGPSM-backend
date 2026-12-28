@@ -1,3 +1,4 @@
+import { friendlyError } from '../utils/friendlyError';
 import { env } from '../config/env';
 
 export function normalizePhoneNumber(phone?: string): string {
@@ -37,16 +38,16 @@ export interface SendWhatsAppInvitationParams {
  */
 export function describeWhatsAppError(message: string | undefined): string {
   const raw = String(message || '').trim();
-  const [code, ...rest] = raw.split(':');
-  const detail = rest.join(':').trim();
-  const withDetail = (text: string) => (detail ? `${text} (${detail})` : text);
+  const code = raw.split(':')[0];
+  // the person cannot act on WhatsApp's or the server's own wording: it goes to the log, and they get a plain sentence
+  const logged = (text: string) => { console.warn(`[whatsapp] ${raw}`); return text; };
   switch (code) {
-    case 'WHATSAPP_CONFIG_MISSING': return 'WhatsApp is not set up on the server';
-    case 'WHATSAPP_MEDIA_UPLOAD_FAILED': return withDetail('WhatsApp did not accept the invitation image');
-    case 'WHATSAPP_CANCELLATION_TEMPLATE_NOT_CONFIGURED': return 'No WhatsApp cancellation template is configured';
-    case 'WHATSAPP_PASS_TEMPLATE_NOT_CONFIGURED': return 'No WhatsApp template for access-pass messages is configured';
-    case 'WHATSAPP_TEMPLATE_SEND_FAILED': return withDetail('WhatsApp did not deliver the message');
-    default: return raw || 'WhatsApp delivery failed';
+    case 'WHATSAPP_CONFIG_MISSING':
+    case 'WHATSAPP_CANCELLATION_TEMPLATE_NOT_CONFIGURED':
+    case 'WHATSAPP_PASS_TEMPLATE_NOT_CONFIGURED': return logged('WhatsApp messages are not available right now');
+    case 'WHATSAPP_MEDIA_UPLOAD_FAILED': return logged('WhatsApp did not accept the invitation image');
+    case 'WHATSAPP_TEMPLATE_SEND_FAILED': return logged('WhatsApp did not deliver the message');
+    default: return friendlyError(raw, undefined, 'WhatsApp delivery failed');
   }
 }
 

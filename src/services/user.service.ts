@@ -88,7 +88,7 @@ async function findManageableUser(actor: Actor, userId: string) {
   }
   if (actor.role === Role.ORGANIZER) {
     if (target.role !== Role.SYSTEM_USER) {
-      throw { statusCode: 403, message: 'Organizers can only manage staff (SYSTEM_USER) accounts' };
+      throw { statusCode: 403, message: 'Organizers can only manage their system user accounts' };
     }
     const visible = await staffVisibleToOrganizer(actor.userId);
     if (!visible.some((id) => String(id) === userId)) {
@@ -291,7 +291,7 @@ export const userService = {
   async createUser(actor: Actor, data: any) {
     // Role Hierarchy rules
     if (actor.role === 'ORGANIZER' && data.role !== 'SYSTEM_USER') {
-      throw { statusCode: 403, message: 'Organizers can only create staff (SYSTEM_USER)' };
+      throw { statusCode: 403, message: 'Organizers can only create system users' };
     }
     // Admins can create ORGANIZER and SYSTEM_USER (and admins if needed)
 

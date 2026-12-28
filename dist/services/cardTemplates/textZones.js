@@ -183,6 +183,6 @@ async function detectTextZones(image, canvas, recognise = exports.recogniseWithT
             qr = [{ role: 'qr', x: spot.x, y: spot.y, w: spot.w, h: spot.h, lines: 1, color: '#000000', fontFamily: 'Inter', fontWeight: 400, align: 'center', frame: !!frame }];
         }
         catch { /* the default place is used */ }
-        return { detected: false, zones: qr, reason: `The picture could not be read automatically (${err.message}).` };
+        return { detected: false, zones: qr, reason: 'The picture could not be read automatically.' };
     }
 }
