@@ -75,7 +75,8 @@ export const organizerEraseService = {
     };
   },
 
-  async erase(adminId: string, organizerId: string) {
+  /** `selfService`: the organizer is deleting their own account, so the payment and invoice records accounting must keep stay */
+  async erase(actorId: string, organizerId: string, options: { selfService?: boolean } = {}) {
     const user = await organizerOr404(organizerId);
     const counts = await this.summary(organizerId);
     // switched off and signed out first, so nothing new is made while the rest is removed. Not a transaction (it can be far larger than
@@ -92,10 +93,16 @@ export const organizerEraseService = {
       if (typeof logoKey === 'string' && /^media:[0-9a-fA-F]{24}$/.test(logoKey)) await deleteMedia({ _id: logoKey.slice(6) });
     }
     const theirs = { $or: [{ userId: user._id }, { eventId: { $in: eventIds } }] };
-    await Promise.all([
-      Invoice.deleteMany(theirs), Payment.deleteMany(theirs), Order.deleteMany(theirs), CardDownloadPlan.deleteMany(theirs),
-      TicketTier.deleteMany({ eventId: { $in: eventIds } })
-    ]);
+    if (options.selfService) {
+      // an invoice must still say who it billed and for what, once the account and the event are gone
+      await Invoice.updateMany(theirs, { $set: { billedName: user.profile?.organizationName || user.fullName } }, { timestamps: false });
+      for (const event of await Event.find({ _id: { $in: eventIds } }).select('title').lean<any[]>()) {
+        await Invoice.updateMany({ eventId: event._id }, { $set: { eventName: event.title } }, { timestamps: false });
+      }
+    } else {
+      await Promise.all([Invoice.deleteMany(theirs), Payment.deleteMany(theirs), Order.deleteMany(theirs)]);
+    }
+    await Promise.all([CardDownloadPlan.deleteMany(theirs), TicketTier.deleteMany({ eventId: { $in: eventIds } })]);
     await Event.deleteMany({ _id: { $in: eventIds } });
 
     await Template.deleteMany({ ownerId: user._id });
@@ -120,7 +127,8 @@ export const organizerEraseService = {
     await User.deleteOne({ _id: user._id });
 
     await auditLogService.record({
-      actorId: adminId, actorRole: Role.ADMIN, entityType: 'User', entityId: String(user._id), action: 'ORGANIZER_ERASED', description: 'An organizer account and its data were permanently deleted',
+      actorId, actorRole: options.selfService ? Role.ORGANIZER : Role.ADMIN, entityType: 'User', entityId: String(user._id), action: 'ORGANIZER_ERASED',
+      description: options.selfService ? 'An organizer deleted their own account and its data' : 'An organizer account and its data were permanently deleted',
       metadata: { events: counts.events, invitees: counts.invitees, checkIns: counts.checkIns, invoices: counts.invoices, systemUsers: counts.systemUsers, templates: counts.templates }
     } as any);
     return { deleted: true, ...counts };

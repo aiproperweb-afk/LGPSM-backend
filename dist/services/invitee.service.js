@@ -63,6 +63,7 @@ const CredentialEvent_1 = require("../models/CredentialEvent");
 const guestCount_1 = require("../utils/guestCount");
 const eventLifecycle_1 = require("../utils/eventLifecycle");
 const spreadsheetGuard_1 = require("../utils/spreadsheetGuard");
+const guestContact_1 = require("../utils/guestContact");
 // The only guest fields a request can write. Delivery, credential, archive and list fields change through their own workflows;
 // the food choice belongs to the guest (invitation page).
 const GUEST_DETAIL_FIELDS = ['name', 'email', 'mobile', 'companyName', 'company', 'professionalIdentity', 'secondaryIdentity', 'foodType', 'guestCount', 'sessionAccess'];
@@ -112,10 +113,16 @@ exports.inviteeService = {
         if (!event) {
             throw new Error('EVENT_NOT_FOUND');
         }
+        if ((0, guestContact_1.hasNoContact)(data) && !(0, guestContact_1.contactOptional)(event))
+            throw { statusCode: 400, message: guestContact_1.CONTACT_REQUIRED };
         (0, eventLifecycle_1.assertEventOpenForChanges)(event);
         await assertSessionsOfEvent(eventId, data.sessionAccess);
-        // Check duplicates
-        const duplicates = await invitee_repository_1.inviteeRepository.findByEmailOrMobile(eventId, data.email, data.mobile);
+        // Check duplicates. A guest with no email or mobile (print-only events) is recognised by name and card details instead.
+        let duplicates = await invitee_repository_1.inviteeRepository.findByEmailOrMobile(eventId, data.email, data.mobile);
+        if ((0, guestContact_1.hasNoContact)(data)) {
+            const same = new guestContact_1.NameOnlyGuests(await Invitee_1.Invitee.find({ eventId, ...guestContact_1.NO_CONTACT_FILTER })).find(data);
+            duplicates = same ? [same] : [];
+        }
         if (duplicates.length > 0) {
             // The same person may be in several sessions: asking for a session they are not in yet adds that session to them (still one guest,
             // so the event total does not change). The same session again, or an all-sessions guest, is a real duplicate.
@@ -668,6 +675,8 @@ exports.inviteeService = {
             if (inv.mobile)
                 byMobile.set(mobileIdentity(inv.mobile), inv);
         }
+        // print-only events: guests listed with no email or mobile (null on every other event, where one of the two is required)
+        const nameOnly = (0, guestContact_1.contactOptional)(event) ? new guestContact_1.NameOnlyGuests(existingInvitees) : null;
         const ownSessionIds = eventSessions.filter((s) => s.inviteeSource !== Session_2.InviteeSource.COPY_SESSION).map((s) => String(s._id));
         const matchedIds = new Set();
         const seenEmails = new Set();
@@ -719,7 +728,7 @@ exports.inviteeService = {
                 results.errors.push({ row: rowNum, error: `Invalid mobile number '${mobile}' (must contain 7-15 digits)` });
                 continue;
             }
-            if (!email && !mobile) {
+            if (!email && !mobile && !nameOnly) {
                 results.rejected++;
                 results.errors.push({ row: rowNum, error: 'Email or mobile is required' });
                 continue;
@@ -763,7 +772,9 @@ exports.inviteeService = {
                 results.errors.push({ row: rowNum, error: `Email ${email} belongs to ${emailMatch.name} but mobile ${mobile} belongs to ${mobileMatch.name}` });
                 continue;
             }
-            const existing = emailMatch || mobileMatch || null;
+            const existing = emailMatch || mobileMatch
+                || nameOnly?.find({ name, companyName: company, professionalIdentity, secondaryIdentity, foodType: food || undefined, guestCount }, (g) => matchedIds.has(String(g._id)))
+                || null;
             if (existing && matchedIds.has(String(existing._id))) {
                 results.rejected++;
                 results.duplicateCount++;

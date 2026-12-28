@@ -77,7 +77,8 @@ exports.organizerEraseService = {
             currency: bills.currency
         };
     },
-    async erase(adminId, organizerId) {
+    /** `selfService`: the organizer is deleting their own account, so the payment and invoice records accounting must keep stay */
+    async erase(actorId, organizerId, options = {}) {
         const user = await organizerOr404(organizerId);
         const counts = await this.summary(organizerId);
         // switched off and signed out first, so nothing new is made while the rest is removed. Not a transaction (it can be far larger than
@@ -94,10 +95,17 @@ exports.organizerEraseService = {
                 await (0, mediaStorage_1.deleteMedia)({ _id: logoKey.slice(6) });
         }
         const theirs = { $or: [{ userId: user._id }, { eventId: { $in: eventIds } }] };
-        await Promise.all([
-            Invoice_1.Invoice.deleteMany(theirs), Payment_1.Payment.deleteMany(theirs), Order_1.Order.deleteMany(theirs), CardDownloadPlan_1.CardDownloadPlan.deleteMany(theirs),
-            TicketTier_1.TicketTier.deleteMany({ eventId: { $in: eventIds } })
-        ]);
+        if (options.selfService) {
+            // an invoice must still say who it billed and for what, once the account and the event are gone
+            await Invoice_1.Invoice.updateMany(theirs, { $set: { billedName: user.profile?.organizationName || user.fullName } }, { timestamps: false });
+            for (const event of await Event_1.Event.find({ _id: { $in: eventIds } }).select('title').lean()) {
+                await Invoice_1.Invoice.updateMany({ eventId: event._id }, { $set: { eventName: event.title } }, { timestamps: false });
+            }
+        }
+        else {
+            await Promise.all([Invoice_1.Invoice.deleteMany(theirs), Payment_1.Payment.deleteMany(theirs), Order_1.Order.deleteMany(theirs)]);
+        }
+        await Promise.all([CardDownloadPlan_1.CardDownloadPlan.deleteMany(theirs), TicketTier_1.TicketTier.deleteMany({ eventId: { $in: eventIds } })]);
         await Event_1.Event.deleteMany({ _id: { $in: eventIds } });
         await Template_1.Template.deleteMany({ ownerId: user._id });
         await TemplateGenerationJob_1.TemplateGenerationJob.deleteMany({ ownerId: user._id });
@@ -119,7 +127,8 @@ exports.organizerEraseService = {
         await User_1.User.deleteMany({ _id: { $in: staff } });
         await User_1.User.deleteOne({ _id: user._id });
         await auditLog_service_1.auditLogService.record({
-            actorId: adminId, actorRole: User_1.Role.ADMIN, entityType: 'User', entityId: String(user._id), action: 'ORGANIZER_ERASED', description: 'An organizer account and its data were permanently deleted',
+            actorId, actorRole: options.selfService ? User_1.Role.ORGANIZER : User_1.Role.ADMIN, entityType: 'User', entityId: String(user._id), action: 'ORGANIZER_ERASED',
+            description: options.selfService ? 'An organizer deleted their own account and its data' : 'An organizer account and its data were permanently deleted',
             metadata: { events: counts.events, invitees: counts.invitees, checkIns: counts.checkIns, invoices: counts.invoices, systemUsers: counts.systemUsers, templates: counts.templates }
         });
         return { deleted: true, ...counts };

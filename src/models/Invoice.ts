@@ -7,6 +7,8 @@ export interface IInvoice extends Document {
   eventId: mongoose.Types.ObjectId;
   /** the event's title, kept so the invoice still names it after the event is deleted */
   eventName?: string;
+  /** who was billed, kept when an organizer deletes their account */
+  billedName?: string;
   /** invitations the payment covers (event bills) */
   invitees?: number;
   subtotal: number;
@@ -26,6 +28,7 @@ const InvoiceSchema: Schema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     eventId: { type: Schema.Types.ObjectId, ref: 'Event', required: true },
     eventName: { type: String },
+    billedName: { type: String },
     invitees: { type: Number },
     subtotal: { type: Number, required: true },
     tax: { type: Number, default: 0 },

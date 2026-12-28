@@ -22,9 +22,7 @@ export const createInviteeSchema = z.object({
       sessionId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid session ID'),
       allowed: z.boolean().optional().default(true)
     })).max(500).optional()
-  }).refine(data => !!(data.email || data.mobile), {
-    message: 'Either email or mobile must be provided',
-    path: ['email']
+    // an email or mobile number is needed too, unless the event is print-only: the service checks that, as it knows the event
   })
 });
 

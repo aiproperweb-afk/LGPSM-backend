@@ -40,6 +40,7 @@ import { alertService } from './alert.service';
 import { cancellationNoticeService } from './cancellationNotice.service';
 import { validateAdmissionInput } from '../utils/admissionWindow';
 import { canTransition, eventHasEnded } from '../utils/eventLifecycle';
+import { NO_CONTACT_FILTER, contactOptional } from '../utils/guestContact';
 import { formatCardDate, formatCardTime } from '../utils/invitationContent';
 import { User } from '../models/User';
 import { CredentialEvent } from '../models/CredentialEvent';
@@ -340,6 +341,14 @@ export class EventService {
     // a new type or a new template: an uploaded card cannot go with Print only
     if (updateData.invitationType !== undefined || updateData.templateId) {
       await assertTemplateFitsInvitationType(updateData.templateId ?? (existingEvent.templateId as any)?._id ?? existingEvent.templateId, updateData.invitationType ?? (existingEvent as any).invitationType);
+    }
+
+    // Print only takes guests with no email or mobile; an event that sends invitations cannot reach them
+    if (updateData.invitationType && contactOptional(existingEvent as any) && !contactOptional(updateData)) {
+      const unreachable = await Invitee.countDocuments({ eventId: existingEvent._id as any, ...NO_CONTACT_FILTER });
+      if (unreachable > 0) {
+        throw { statusCode: 409, code: 'GUESTS_WITHOUT_CONTACT', message: `${unreachable} guest${unreachable === 1 ? ' has' : 's have'} no email or mobile number, so an invitation cannot be sent to them. Add one for each of them first, or keep Print only.` };
+      }
     }
 
     // The check-in window is validated against the schedule that will be in force after this update

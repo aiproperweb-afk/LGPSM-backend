@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { User } from '../models/User';
 import { platformSettingsService } from '../services/platformSettings.service';
 import { organizerEraseService } from '../services/organizerErase.service';
+import { accountDeletionService } from '../services/accountDeletion.service';
 import { Router } from 'express';
 import { userController } from '../controllers/user.controller';
 import { authenticate } from '../middlewares/authenticate';
@@ -42,6 +43,19 @@ router.post('/me/email/verify/send', authorizeRoles(Role.ORGANIZER), perUserLimi
 router.post('/me/email/verify/confirm', authorizeRoles(Role.ORGANIZER), perUserLimit('email-verify', { windowMs: tenMinutes, max: 15 }), validate(verificationCodeSchema), auditAction({ action: 'USER_EMAIL_VERIFY', entityType: 'User' }), userController.verifyEmail);
 router.post('/me/email', authorizeRoles(Role.ORGANIZER), perUserLimit('email-change', { windowMs: tenMinutes, max: 8 }), validate(changeEmailSchema), auditAction({ action: 'USER_EMAIL_CHANGE_REQUEST', entityType: 'User' }), userController.requestEmailChange);
 router.post('/me/email/confirm', authorizeRoles(Role.ORGANIZER), perUserLimit('email-change-confirm', { windowMs: tenMinutes, max: 15 }), validate(verificationCodeSchema), auditAction({ action: 'USER_EMAIL_CHANGE', entityType: 'User' }), userController.confirmEmailChange);
+
+// Deleting your own account: what will go, a code for accounts without a password, and the deletion itself
+const ownAccount = (action: (userId: string, body: any) => Promise<unknown>) => async (req: Request, res: Response, next: NextFunction) => {
+  try { res.json({ success: true, data: await action((req as any).user.userId, req.body) }); } catch (e) { next(e); }
+};
+router.get('/me/deletion', ownAccount((userId) => accountDeletionService.info(userId)));
+router.post('/me/deletion/code', perUserLimit('delete-code', { windowMs: tenMinutes, max: 5 }), ownAccount((userId) => accountDeletionService.sendCode(userId)));
+router.post(
+  '/me/deletion',
+  perUserLimit('account-delete', { windowMs: tenMinutes, max: 8 }),
+  validate(z.object({ password: z.string().max(200).optional(), code: z.string().max(12).optional() }).strict()),
+  ownAccount((userId, body) => accountDeletionService.remove(userId, body))
+);
 
 // Endpoint for Admins and Organizers to list users (supports ?role=SYSTEM_USER)
 router.get(

@@ -5,6 +5,7 @@ const zod_1 = require("zod");
 const User_1 = require("../models/User");
 const platformSettings_service_1 = require("../services/platformSettings.service");
 const organizerErase_service_1 = require("../services/organizerErase.service");
+const accountDeletion_service_1 = require("../services/accountDeletion.service");
 const express_1 = require("express");
 const user_controller_1 = require("../controllers/user.controller");
 const authenticate_1 = require("../middlewares/authenticate");
@@ -38,6 +39,18 @@ router.post('/me/email/verify/send', (0, authorizeRoles_1.authorizeRoles)(User_2
 router.post('/me/email/verify/confirm', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ORGANIZER), (0, userRateLimit_1.perUserLimit)('email-verify', { windowMs: tenMinutes, max: 15 }), validate(user_validator_1.verificationCodeSchema), (0, auditAction_1.auditAction)({ action: 'USER_EMAIL_VERIFY', entityType: 'User' }), user_controller_1.userController.verifyEmail);
 router.post('/me/email', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ORGANIZER), (0, userRateLimit_1.perUserLimit)('email-change', { windowMs: tenMinutes, max: 8 }), validate(user_validator_1.changeEmailSchema), (0, auditAction_1.auditAction)({ action: 'USER_EMAIL_CHANGE_REQUEST', entityType: 'User' }), user_controller_1.userController.requestEmailChange);
 router.post('/me/email/confirm', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ORGANIZER), (0, userRateLimit_1.perUserLimit)('email-change-confirm', { windowMs: tenMinutes, max: 15 }), validate(user_validator_1.verificationCodeSchema), (0, auditAction_1.auditAction)({ action: 'USER_EMAIL_CHANGE', entityType: 'User' }), user_controller_1.userController.confirmEmailChange);
+// Deleting your own account: what will go, a code for accounts without a password, and the deletion itself
+const ownAccount = (action) => async (req, res, next) => {
+    try {
+        res.json({ success: true, data: await action(req.user.userId, req.body) });
+    }
+    catch (e) {
+        next(e);
+    }
+};
+router.get('/me/deletion', ownAccount((userId) => accountDeletion_service_1.accountDeletionService.info(userId)));
+router.post('/me/deletion/code', (0, userRateLimit_1.perUserLimit)('delete-code', { windowMs: tenMinutes, max: 5 }), ownAccount((userId) => accountDeletion_service_1.accountDeletionService.sendCode(userId)));
+router.post('/me/deletion', (0, userRateLimit_1.perUserLimit)('account-delete', { windowMs: tenMinutes, max: 8 }), validate(zod_1.z.object({ password: zod_1.z.string().max(200).optional(), code: zod_1.z.string().max(12).optional() }).strict()), ownAccount((userId, body) => accountDeletion_service_1.accountDeletionService.remove(userId, body)));
 // Endpoint for Admins and Organizers to list users (supports ?role=SYSTEM_USER)
 router.get('/', (0, authorizeRoles_1.authorizeRoles)(User_2.Role.ADMIN, User_2.Role.ORGANIZER), user_controller_1.userController.getUsers);
 // Endpoint for Admins and Organizers to create sub-users

@@ -41,6 +41,7 @@ const InvoiceSchema = new mongoose_1.Schema({
     userId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', required: true },
     eventId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Event', required: true },
     eventName: { type: String },
+    billedName: { type: String },
     invitees: { type: Number },
     subtotal: { type: Number, required: true },
     tax: { type: Number, default: 0 },

@@ -207,7 +207,7 @@ exports.paymentService = {
     },
     async getInvoiceById(invoiceId, userId) {
         const invoice = await invoice_repository_1.invoiceRepository.findById(invoiceId);
-        if (!invoice || invoice.userId.toString() !== userId)
+        if (!invoice?.userId || invoice.userId.toString() !== userId)
             throw new Error('INVOICE_NOT_FOUND');
         return invoice;
     }

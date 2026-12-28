@@ -25,6 +25,7 @@ import { CredentialEvent } from '../models/CredentialEvent';
 import { GUEST_COUNT_HEADER, MAX_GUESTS_PER_PASS, guestLimit, isGuestCountHeader, parseGuestCount } from '../utils/guestCount';
 import { assertEventOpenForChanges } from '../utils/eventLifecycle';
 import { assertSafeWorkbook } from '../utils/spreadsheetGuard';
+import { CONTACT_REQUIRED, NO_CONTACT_FILTER, NameOnlyGuests, contactOptional, hasNoContact } from '../utils/guestContact';
 
 // The only guest fields a request can write. Delivery, credential, archive and list fields change through their own workflows;
 // the food choice belongs to the guest (invitation page).
@@ -75,11 +76,16 @@ export const inviteeService = {
     if (!event) {
       throw new Error('EVENT_NOT_FOUND');
     }
+    if (hasNoContact(data) && !contactOptional(event as any)) throw { statusCode: 400, message: CONTACT_REQUIRED };
     assertEventOpenForChanges(event);
     await assertSessionsOfEvent(eventId, (data as any).sessionAccess);
 
-    // Check duplicates
-    const duplicates = await inviteeRepository.findByEmailOrMobile(eventId, data.email, data.mobile);
+    // Check duplicates. A guest with no email or mobile (print-only events) is recognised by name and card details instead.
+    let duplicates = await inviteeRepository.findByEmailOrMobile(eventId, data.email, data.mobile);
+    if (hasNoContact(data)) {
+      const same = new NameOnlyGuests(await Invitee.find({ eventId, ...NO_CONTACT_FILTER })).find(data);
+      duplicates = same ? [same] : [];
+    }
     if (duplicates.length > 0) {
       // The same person may be in several sessions: asking for a session they are not in yet adds that session to them (still one guest,
       // so the event total does not change). The same session again, or an all-sessions guest, is a real duplicate.
@@ -656,6 +662,9 @@ export const inviteeService = {
       if (inv.mobile) byMobile.set(mobileIdentity(inv.mobile), inv);
     }
 
+    // print-only events: guests listed with no email or mobile (null on every other event, where one of the two is required)
+    const nameOnly = contactOptional(event as any) ? new NameOnlyGuests(existingInvitees) : null;
+
     const ownSessionIds = eventSessions.filter((s) => s.inviteeSource !== InviteeSource.COPY_SESSION).map((s) => String(s._id));
     const matchedIds = new Set<string>();
     const seenEmails = new Set<string>();
@@ -688,7 +697,7 @@ export const inviteeService = {
       if (name.length < 2 || name.length > 100) { results.rejected++; results.errors.push({ row: rowNum, error: `Invalid name '${name}' (must be 2-100 characters)` }); continue; }
       if (email && !isValidEmailFormat(email)) { results.rejected++; results.errors.push({ row: rowNum, error: `Invalid email format '${email}'` }); continue; }
       if (mobile && !isValidMobileFormat(mobile)) { results.rejected++; results.errors.push({ row: rowNum, error: `Invalid mobile number '${mobile}' (must contain 7-15 digits)` }); continue; }
-      if (!email && !mobile) { results.rejected++; results.errors.push({ row: rowNum, error: 'Email or mobile is required' }); continue; }
+      if (!email && !mobile && !nameOnly) { results.rejected++; results.errors.push({ row: rowNum, error: 'Email or mobile is required' }); continue; }
       const guestText = cell(row, guestsColIdx);
       const guestCount = parseGuestCount(guestText);
       if (guestCount === null) {
@@ -726,7 +735,9 @@ export const inviteeService = {
         results.errors.push({ row: rowNum, error: `Email ${email} belongs to ${emailMatch.name} but mobile ${mobile} belongs to ${mobileMatch.name}` });
         continue;
       }
-      const existing = emailMatch || mobileMatch || null;
+      const existing = emailMatch || mobileMatch
+        || nameOnly?.find({ name, companyName: company, professionalIdentity, secondaryIdentity, foodType: food || undefined, guestCount }, (g) => matchedIds.has(String(g._id)))
+        || null;
       if (existing && matchedIds.has(String(existing._id))) {
         results.rejected++; results.duplicateCount++;
         results.errors.push({ row: rowNum, error: `Duplicate invitee in file (${email || mobile})` });
