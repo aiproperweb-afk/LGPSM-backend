@@ -20,7 +20,7 @@ exports.notificationRepository = {
         return { notifications, total, unreadCount, page, totalPages: Math.ceil(total / limit) };
     },
     async markAsRead(id, userId) {
-        return await Notification_1.Notification.findOneAndUpdate({ _id: id, userId }, { isRead: true }, { new: true });
+        return await Notification_1.Notification.findOneAndUpdate({ _id: id, userId }, { isRead: true }, { returnDocument: 'after' });
     },
     async markAllAsRead(userId) {
         return await Notification_1.Notification.updateMany({ userId, isRead: false }, { isRead: true });

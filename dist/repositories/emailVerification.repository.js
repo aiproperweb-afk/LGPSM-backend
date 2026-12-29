@@ -20,7 +20,7 @@ exports.emailVerificationRepository = {
             expiresAt,
             attempts: 0,
             lastSentAt: now,
-        }, { upsert: true, new: true, setDefaultsOnInsert: true });
+        }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });
     },
     /**
      * Finds an OTP record that has not yet expired (application-layer check,

@@ -29,7 +29,7 @@ export const cmsPageRepository = {
     return Page.findOneAndUpdate(
       { _id: id, editVersion: expectedVersion },
       { $set: { draftData: data, status: PageStatus.DRAFT, updatedBy: actorId }, $inc: { editVersion: 1 } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   },
 
@@ -47,7 +47,7 @@ export const cmsPageRepository = {
         },
         $inc: { version: 1, editVersion: 1 }
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   },
 
@@ -55,7 +55,7 @@ export const cmsPageRepository = {
     return Page.findOneAndUpdate(
       { _id: id, editVersion: expectedVersion, publishedData: { $exists: true, $ne: null } },
       { $set: { draftData: publishedData, status: PageStatus.PUBLISHED, updatedBy: actorId }, $inc: { editVersion: 1 } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   },
 

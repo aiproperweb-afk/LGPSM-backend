@@ -1,10 +1,13 @@
 import dns from 'dns';
+import http from 'http';
 import mongoose from 'mongoose';
 import app from './app';
 import connectDatabase from './config/database';
 import { env } from './config/env';
 import { passNoticeService } from './services/passNotice.service';
 import { cancellationNoticeService } from './services/cancellationNotice.service';
+import { invitationCardService } from './services/invitationCard.service';
+import { invitationJobService } from './services/invitationJob.service';
 import { paymentReminderService } from './services/paymentReminder.service';
 import { Page } from './models/Page';
 import { cmsPageService } from './services/cmsPage.service';
@@ -19,14 +22,14 @@ dns.setDefaultResultOrder('ipv4first');
 
 const NOTICE_SWEEP_MS = 60 * 1000;
 const SHUTDOWN_GRACE_MS = 25 * 1000;
-let server: ReturnType<typeof app.listen> | undefined;
+let server: http.Server | undefined;
 let noticeTimer: NodeJS.Timeout | undefined;
 let sweeping = false;
 
 function sweepNotices() {
   if (sweeping) return;
   sweeping = true;
-  Promise.allSettled([passNoticeService.resumeAll(), cancellationNoticeService.resumeAll(), paymentReminderService.sweep()])
+  Promise.allSettled([passNoticeService.resumeAll(), cancellationNoticeService.resumeAll(), paymentReminderService.sweep(), invitationJobService.resumeAll()])
     .then((results) => results.forEach((r) => { if (r.status === 'rejected') console.error('Notice sweep failed:', r.reason?.message); }))
     .finally(() => { sweeping = false; });
 }
@@ -41,8 +44,9 @@ function shutdown(signal: string) {
   const force = setTimeout(() => process.exit(1), SHUTDOWN_GRACE_MS);
   force.unref();
   const closeDatabase = () => mongoose.disconnect().catch(() => undefined).finally(() => process.exit(0));
-  if (server) server.close(closeDatabase);
-  else closeDatabase();
+  // a large send stops after the guests it is busy with; another server (or this one, back again) carries on with the rest
+  const requestsDone = new Promise<void>((resolve) => { if (server) server.close(() => resolve()); else resolve(); });
+  void Promise.allSettled([requestsDone, invitationJobService.pause()]).then(closeDatabase);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
@@ -74,9 +78,19 @@ async function startServer() {
     noticeTimer = setInterval(sweepNotices, NOTICE_SWEEP_MS);
     noticeTimer.unref();
 
-    server = app.listen(env.PORT, () => {
+    // Connections opened to hold on to the server rather than to use it: a request must arrive in full within these times (how long the
+    // answer takes is not limited here, so a large download is not cut off), and an idle connection is closed.
+    server = http.createServer({
+      headersTimeout: 20_000,
+      requestTimeout: 120_000,
+      connectionsCheckingInterval: 5_000,
+      keepAliveTimeout: 65_000, // longer than the proxy in front keeps its own, so it never writes to a connection just closed
+    }, app);
+    server.listen(env.PORT, () => {
       console.log(`Server is running on port ${env.PORT}`);
       console.log(`Environment: ${env.NODE_ENV}`);
+      // the first card has to find its fonts and artwork: done now, so that no guest waits for it
+      invitationCardService.warmUp().catch((e) => console.error('Cards could not be prepared:', e?.message));
     });
   } catch (error: any) {
     console.error(`MongoDB connection failed: ${error.message}`);

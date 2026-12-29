@@ -12,7 +12,7 @@ import { alertService } from './alert.service';
 
 /** The assignments of an event whose person is still active: a deactivated or deleted staff account is not "assigned" any more in any count */
 export async function activeAssignmentsOf(eventId: unknown, select = 'userId sessionIds'): Promise<any[]> {
-  const rows: any[] = await SystemUserAssignment.find({ eventId }, select).lean();
+  const rows: any[] = await SystemUserAssignment.find({ eventId } as any, select).lean();
   if (rows.length === 0) return rows;
   const active = new Set((await User.find({ _id: { $in: rows.map((r) => r.userId) }, isActive: { $ne: false } }).select('_id').lean()).map((u: any) => String(u._id)));
   return rows.filter((r) => active.has(String(r.userId)));

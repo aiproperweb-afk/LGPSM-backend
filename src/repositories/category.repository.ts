@@ -15,10 +15,10 @@ export const categoryRepository = {
   },
 
   async update(id: string, updateData: Partial<ICategory>): Promise<ICategory | null> {
-    return await Category.findByIdAndUpdate(id, updateData, { new: true });
+    return await Category.findByIdAndUpdate(id, updateData, { returnDocument: 'after' });
   },
 
   async delete(id: string): Promise<ICategory | null> {
-    return await Category.findByIdAndUpdate(id, { isActive: false }, { new: true });
+    return await Category.findByIdAndUpdate(id, { isActive: false }, { returnDocument: 'after' });
   }
 };

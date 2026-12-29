@@ -11,6 +11,8 @@ async function saveGuests(guests) {
     const changed = guests.filter((g) => g.isModified());
     for (let i = 0; i < changed.length; i += BATCH) {
         const batch = changed.slice(i, i + BATCH);
+        // bulkSave() itself no longer validates (Mongoose 9), and validating is also what keeps `mobileKey` in step with the phone number
+        await Promise.all(batch.map((g) => g.validate()));
         const changes = new Map(batch.map((g) => [String(g._id), Object.fromEntries(g.directModifiedPaths().map((path) => [path, g.get(path)]))]));
         try {
             await Invitee_1.Invitee.bulkSave(batch, { ordered: false });

@@ -4,12 +4,15 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const dns_1 = __importDefault(require("dns"));
+const http_1 = __importDefault(require("http"));
 const mongoose_1 = __importDefault(require("mongoose"));
 const app_1 = __importDefault(require("./app"));
 const database_1 = __importDefault(require("./config/database"));
 const env_1 = require("./config/env");
 const passNotice_service_1 = require("./services/passNotice.service");
 const cancellationNotice_service_1 = require("./services/cancellationNotice.service");
+const invitationCard_service_1 = require("./services/invitationCard.service");
+const invitationJob_service_1 = require("./services/invitationJob.service");
 const paymentReminder_service_1 = require("./services/paymentReminder.service");
 const Page_1 = require("./models/Page");
 const cmsPage_service_1 = require("./services/cmsPage.service");
@@ -29,7 +32,7 @@ function sweepNotices() {
     if (sweeping)
         return;
     sweeping = true;
-    Promise.allSettled([passNotice_service_1.passNoticeService.resumeAll(), cancellationNotice_service_1.cancellationNoticeService.resumeAll(), paymentReminder_service_1.paymentReminderService.sweep()])
+    Promise.allSettled([passNotice_service_1.passNoticeService.resumeAll(), cancellationNotice_service_1.cancellationNoticeService.resumeAll(), paymentReminder_service_1.paymentReminderService.sweep(), invitationJob_service_1.invitationJobService.resumeAll()])
         .then((results) => results.forEach((r) => { if (r.status === 'rejected')
         console.error('Notice sweep failed:', r.reason?.message); }))
         .finally(() => { sweeping = false; });
@@ -46,10 +49,12 @@ function shutdown(signal) {
     const force = setTimeout(() => process.exit(1), SHUTDOWN_GRACE_MS);
     force.unref();
     const closeDatabase = () => mongoose_1.default.disconnect().catch(() => undefined).finally(() => process.exit(0));
-    if (server)
-        server.close(closeDatabase);
+    // a large send stops after the guests it is busy with; another server (or this one, back again) carries on with the rest
+    const requestsDone = new Promise((resolve) => { if (server)
+        server.close(() => resolve());
     else
-        closeDatabase();
+        resolve(); });
+    void Promise.allSettled([requestsDone, invitationJob_service_1.invitationJobService.pause()]).then(closeDatabase);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
@@ -79,9 +84,19 @@ async function startServer() {
         // channel is claimed atomically, so several instances sweeping at once cannot send a message twice.
         noticeTimer = setInterval(sweepNotices, NOTICE_SWEEP_MS);
         noticeTimer.unref();
-        server = app_1.default.listen(env_1.env.PORT, () => {
+        // Connections opened to hold on to the server rather than to use it: a request must arrive in full within these times (how long the
+        // answer takes is not limited here, so a large download is not cut off), and an idle connection is closed.
+        server = http_1.default.createServer({
+            headersTimeout: 20_000,
+            requestTimeout: 120_000,
+            connectionsCheckingInterval: 5_000,
+            keepAliveTimeout: 65_000, // longer than the proxy in front keeps its own, so it never writes to a connection just closed
+        }, app_1.default);
+        server.listen(env_1.env.PORT, () => {
             console.log(`Server is running on port ${env_1.env.PORT}`);
             console.log(`Environment: ${env_1.env.NODE_ENV}`);
+            // the first card has to find its fonts and artwork: done now, so that no guest waits for it
+            invitationCard_service_1.invitationCardService.warmUp().catch((e) => console.error('Cards could not be prepared:', e?.message));
         });
     }
     catch (error) {

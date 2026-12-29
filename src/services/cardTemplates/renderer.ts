@@ -1,5 +1,6 @@
 import fs from 'fs';
 import sharp from 'sharp';
+import { Artwork, artwork, onArtwork } from './artwork';
 import { CardLayout, TextSlotLayout } from './layouts.generated';
 import { LAYOUTS as CARD_LAYOUTS } from './layoutOverrides';
 import { ensureCardFonts, fontStack, measureText } from './fonts';
@@ -75,18 +76,13 @@ function readSamplePhoto(relative: string): Buffer | null {
   return samplePhotoCache.get(relative) ?? null;
 }
 
-const backgroundCache = new Map<string, Buffer>();
-async function loadBackground(layout: CardLayout, scale: number): Promise<Buffer> {
-  const key = `${layout.design}@${scale}`;
-  const cached = backgroundCache.get(key);
-  if (cached) return cached;
+function loadBackground(layout: CardLayout, scale: number): Promise<Artwork> {
   const file = assetPath('cardTemplates', layout.background);
-  if (!fs.existsSync(file)) throw new Error(`Card artwork missing: ${layout.background}`);
-  const width = Math.round(layout.width * scale);
-  const height = Math.round(layout.height * scale);
-  const buf = await sharp(file).resize(width, height, { fit: 'fill', kernel: 'lanczos3' }).png().toBuffer();
-  backgroundCache.set(key, buf);
-  return buf;
+  const source = () => {
+    if (!fs.existsSync(file)) throw new Error(`Card artwork missing: ${layout.background}`);
+    return file;
+  };
+  return artwork(`design:${layout.design}`, source, { width: Math.round(layout.width * scale), height: Math.round(layout.height * scale) });
 }
 
 // ---- text fitting ----
@@ -477,7 +473,7 @@ export async function renderTemplateCard(input: TemplateCardInput): Promise<Buff
   }
 
   const background = await loadBackground(layout, scale);
-  const card = await sharp(background).composite(layers).png({ compressionLevel: PNG_LEVEL }).toBuffer();
+  const card = await onArtwork(background).composite(layers).png({ compressionLevel: PNG_LEVEL }).toBuffer();
   const band = input.hideQr ? QR_BANDS[input.design] : undefined;
   if (!band) return card;
   // close the band up, then give the freed height back as margin (see addMargins)

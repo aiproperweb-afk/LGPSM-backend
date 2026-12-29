@@ -1,5 +1,6 @@
 import fs from 'fs';
 import sharp from 'sharp';
+import { artwork, onArtwork } from './artwork';
 import { assetPath } from '../../utils/assetPath';
 import { ensureCardFonts, fontStack, measureText } from './fonts';
 
@@ -221,10 +222,10 @@ export async function renderMasterCard(input: MasterCardInput): Promise<Buffer> 
     y += block.height;
   });
 
-  const base = await sharp(background()).resize(width, height, { fit: 'fill', kernel: 'lanczos3' }).png().toBuffer();
+  const base = await artwork('master', background, { width, height });
   // text and the QR box first, then the pictures on top (the QR code sits inside its box)
   const composites: Layer[] = [];
   if (svg.length) composites.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${svg.join('')}</svg>`), left: 0, top: 0 });
   composites.push(...layers);
-  return sharp(base).composite(composites).png({ compressionLevel: 6 }).toBuffer();
+  return onArtwork(base).composite(composites).png({ compressionLevel: 4 }).toBuffer();
 }

@@ -33,7 +33,8 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.mediaUploadLimiter = exports.importLimiter = exports.credentialActionLimiter = exports.invitationSendLimiter = exports.checkInLimiter = exports.templateRenderLimiter = exports.textAreaPreviewLimiter = exports.templateGenerationReadLimiter = exports.templateGenerationLimiter = exports.cardPreviewLimiter = exports.publicInvitationMissLimiter = exports.publicInvitationLimiter = exports.contactRateLimiter = exports.contactAttemptLimiter = exports.changePendingEmailRateLimiter = exports.recoveryLimiter = exports.phoneVerifyLimiter = exports.phoneSendLimiter = exports.resendVerificationRateLimiter = exports.verifyEmailRateLimiter = exports.refreshRateLimiter = exports.loginAccountLimiter = exports.loginIpLimiter = exports.authRateLimiter = void 0;
+exports.mediaUploadLimiter = exports.importLimiter = exports.credentialActionLimiter = exports.invitationSendLimiter = exports.checkInLimiter = exports.templateRenderLimiter = exports.textAreaPreviewLimiter = exports.templateGenerationReadLimiter = exports.templateGenerationLimiter = exports.cardPreviewLimiter = exports.publicInvitationMissLimiter = exports.publicInvitationLimiter = exports.contactRateLimiter = exports.contactAttemptLimiter = exports.changePendingEmailRateLimiter = exports.recoveryLimiter = exports.phoneVerifyLimiter = exports.phoneSendLimiter = exports.resendVerificationRateLimiter = exports.verifyEmailRateLimiter = exports.refreshRateLimiter = exports.loginAccountLimiter = exports.loginFailureLimiter = exports.loginIpLimiter = exports.authRateLimiter = void 0;
+const kv_1 = require("../infra/kv");
 const express_rate_limit_1 = __importStar(require("express-rate-limit"));
 const securityLog_1 = require("../utils/securityLog");
 const rateLimitStore_1 = require("../infra/kv/rateLimitStore");
@@ -62,12 +63,34 @@ exports.loginIpLimiter = (0, express_rate_limit_1.default)({
     handler: logged('loginIpLimiter'),
     store: new rateLimitStore_1.KvRateLimitStore('loginIpLimiter'),
     windowMs: 15 * 60 * 1000,
-    max: 150,
+    max: 1500,
     message: { success: false, message: 'Too many sign-in attempts from this network. Please try again in 15 minutes.' },
     standardHeaders: true,
     legacyHeaders: false,
     skip: skipInTest,
 });
+/**
+ * Counts, per network, only requests that were refused, and only once they have been: many people doing the right thing at the same moment
+ * from one venue or one mobile carrier are never mistaken for somebody guessing.
+ */
+const refusalLimiter = (name, max, windowMs, message) => async (req, res, next) => {
+    if (skipInTest())
+        return next();
+    const key = `${name}:${(0, express_rate_limit_1.ipKeyGenerator)(req.ip || '')}`;
+    try {
+        if (Number(await kv_1.kv.get(key)) >= max) {
+            (0, securityLog_1.securityEvent)('RATE_LIMITED', req, { limiter: name });
+            res.setHeader('Retry-After', String(windowMs / 1000));
+            return res.status(429).json({ success: false, message });
+        }
+    }
+    catch { /* the limit is a safeguard: its own failure never stops anybody */ }
+    res.on('finish', () => { if (res.statusCode >= 400 && res.statusCode < 500 && res.statusCode !== 429)
+        void kv_1.kv.incr(key, windowMs).catch(() => undefined); });
+    return next();
+};
+/** Failed sign-ins: 150 per 15 minutes, whichever accounts they were for */
+exports.loginFailureLimiter = refusalLimiter('loginFailureLimiter', 150, 15 * 60 * 1000, 'Too many failed sign-in attempts from this network. Please try again in 15 minutes.');
 const loginIdentifier = (req) => String(req.body?.email || req.body?.phone || '').trim().toLowerCase().slice(0, 200);
 /** Failed sign-ins for one account from one address: stops password guessing without letting a stranger lock the person out everywhere. */
 exports.loginAccountLimiter = (0, express_rate_limit_1.default)({
@@ -192,18 +215,8 @@ exports.publicInvitationLimiter = (0, express_rate_limit_1.default)({
     legacyHeaders: false,
     skip: skipInTest,
 });
-/** Guessing links: only lookups that FAIL (unknown or expired token) are counted here, so real guests are never slowed by it. */
-exports.publicInvitationMissLimiter = (0, express_rate_limit_1.default)({
-    handler: logged('publicInvitationMissLimiter'),
-    store: new rateLimitStore_1.KvRateLimitStore('publicInvitationMissLimiter'),
-    windowMs: 15 * 60 * 1000,
-    max: 60,
-    message: { success: false, message: 'Too many requests from this network. Please try again later.' },
-    standardHeaders: false,
-    legacyHeaders: false,
-    skipSuccessfulRequests: true,
-    skip: skipInTest,
-});
+/** Guessing links: only lookups that failed (unknown or expired token) are counted here, so real guests are never slowed by it. */
+exports.publicInvitationMissLimiter = refusalLimiter('publicInvitationMissLimiter', 60, 15 * 60 * 1000, 'Too many requests from this network. Please try again later.');
 /**
  * Live card preview in the Add Event form: rendering an image is far more expensive than a normal request, and the
  * form asks again as the organizer types (debounced), so the ceiling allows steady typing but not a flood.

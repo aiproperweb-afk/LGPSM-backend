@@ -16,9 +16,9 @@ exports.ticketTierRepository = {
         return await TicketTier_1.TicketTier.findById(id);
     },
     async update(id, updateData) {
-        return await TicketTier_1.TicketTier.findByIdAndUpdate(id, updateData, { new: true });
+        return await TicketTier_1.TicketTier.findByIdAndUpdate(id, updateData, { returnDocument: 'after' });
     },
     async delete(id) {
-        return await TicketTier_1.TicketTier.findByIdAndUpdate(id, { isActive: false }, { new: true });
+        return await TicketTier_1.TicketTier.findByIdAndUpdate(id, { isActive: false }, { returnDocument: 'after' });
     }
 };

@@ -145,7 +145,7 @@ export async function sweepOrphanMedia(force = false): Promise<number> {
 async function startOf(jobId: string): Promise<ITemplateGenerationJob | null> {
   const now = new Date();
   const lease = new Date(now.getTime() + env.STITCH_TIMEOUT_MS * 3 + 60000);
-  return TemplateGenerationJob.findOneAndUpdate({ _id: jobId, status: 'QUEUED' }, { $set: { status: 'RUNNING', startedAt: now, leaseExpiresAt: lease } }, { new: true });
+  return (TemplateGenerationJob as any).findOneAndUpdate({ _id: jobId, status: 'QUEUED' }, { $set: { status: 'RUNNING', startedAt: now, leaseExpiresAt: lease } }, { returnDocument: 'after' });
 }
 
 /** Starts as many queued jobs as the concurrency limit allows. */
@@ -188,11 +188,11 @@ export async function recoverOnStartup(): Promise<void> {
 }
 
 async function failJob(jobId: unknown, code: GenerationErrorCode, message: string) {
-  await TemplateGenerationJob.updateOne({ _id: jobId, status: { $in: ['RUNNING', 'QUEUED'] } }, { $set: { status: 'FAILED', finishedAt: new Date(), error: { code, message } }, $unset: { leaseExpiresAt: 1 } });
+  await TemplateGenerationJob.updateOne({ _id: jobId, status: { $in: ['RUNNING', 'QUEUED'] } } as any, { $set: { status: 'FAILED', finishedAt: new Date(), error: { code, message } }, $unset: { leaseExpiresAt: 1 } });
 }
 
 async function storeMedia(ownerId: unknown, jobId: unknown, name: string, jpeg: Buffer, info: { width: number; height: number }): Promise<string> {
-  const media = await Media.create({ ownerId, purpose: MediaPurpose.TEMPLATE, contentType: 'image/jpeg', size: jpeg.length, width: info.width, height: info.height, originalName: `${MEDIA_PREFIX}${jobId}:${name}`, data: jpeg });
+  const media = await Media.create({ ownerId, purpose: MediaPurpose.TEMPLATE, contentType: 'image/jpeg', size: jpeg.length, width: info.width, height: info.height, originalName: `${MEDIA_PREFIX}${jobId}:${name}`, data: jpeg } as any);
   return `media:${media._id}`;
 }
 
@@ -304,7 +304,7 @@ async function processJob(job: ITemplateGenerationJob): Promise<void> {
     for (const [i, art] of artifacts.slice(0, job.variantCount).entries()) variants.push(await buildVariant(job, art, i));
     if (variants.length === 0) throw new StitchProviderError('MALFORMED', 'No designs returned');
     const status = variants.some((v) => v.ready) ? 'SUCCEEDED' : 'CONCEPT_ONLY';
-    const updated = await TemplateGenerationJob.findOneAndUpdate({ _id: job._id, status: 'RUNNING' }, { $set: { status, variants, finishedAt: new Date() }, $unset: { leaseExpiresAt: 1 } }, { new: true });
+    const updated = await TemplateGenerationJob.findOneAndUpdate({ _id: job._id, status: 'RUNNING' }, { $set: { status, variants, finishedAt: new Date() }, $unset: { leaseExpiresAt: 1 } }, { returnDocument: 'after' });
     // The job was deleted or failed (lease ran out) while the provider worked: do not leave its images behind
     if (!updated) await Media.deleteMany({ originalName: new RegExp(`^${MEDIA_PREFIX}${job._id}:`) });
   } catch (err) {
@@ -396,10 +396,10 @@ const countedSince = (since: Date) => ({ createdAt: { $gte: since }, $or: [{ sta
 export async function usageFor(actor: Actor): Promise<Usage> {
   const since = new Date(Date.now() - DAY_MS);
   const filter = { ownerId: new mongoose.Types.ObjectId(actor.userId), ...countedSince(since) };
-  const used = await TemplateGenerationJob.countDocuments(filter);
+  const used = await TemplateGenerationJob.countDocuments(filter as any);
   if (isAdmin(actor)) return { used, limit: null, remaining: Number.MAX_SAFE_INTEGER, resetsAt: null };
   const limit = env.STITCH_DAILY_QUOTA_PER_USER;
-  const oldest = used >= limit ? await TemplateGenerationJob.findOne(filter).sort({ createdAt: 1 }).select('createdAt').lean() : null;
+  const oldest = used >= limit ? await TemplateGenerationJob.findOne(filter as any).sort({ createdAt: 1 }).select('createdAt').lean() : null;
   return { used, limit, remaining: Math.max(0, limit - used), resetsAt: oldest ? new Date(oldest.createdAt.getTime() + DAY_MS) : null };
 }
 

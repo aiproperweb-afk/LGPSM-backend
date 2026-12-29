@@ -1,4 +1,5 @@
-import mongoose from 'mongoose';
+import mongoose, { ClientSession } from 'mongoose';
+import { supportsTransactions } from '../utils/transactions';
 import { Invitee } from '../models/Invitee';
 import { EventStatus } from '../models/Event';
 import { CredentialEvent } from '../models/CredentialEvent';
@@ -26,19 +27,6 @@ type Actor = { userId: string; role: string };
 
 const err = (code: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(code), extra);
 
-let txSupport: Promise<boolean> | undefined;
-function supportsTransactions(): Promise<boolean> {
-  txSupport ??= (async () => {
-    try {
-      const hello: any = await mongoose.connection.db!.admin().command({ hello: 1 });
-      return !!(hello.setName || hello.msg === 'isdbgrid');
-    } catch {
-      return false;
-    }
-  })();
-  return txSupport;
-}
-
 async function loadForAction(actor: Actor, inviteeId: string) {
   if (actor.role !== Role.ADMIN && actor.role !== Role.ORGANIZER) throw err('FORBIDDEN');
   if (!mongoose.Types.ObjectId.isValid(inviteeId)) throw err('INVITEE_NOT_FOUND');
@@ -58,14 +46,14 @@ export const credentialService = {
   },
 
   /** Called by send / resend after a pass was delivered: keeps the version counter and the history complete. Never throws into the send. */
-  async recordIssuance(args: { invitee: any; tokenHash: string; source: 'SEND' | 'RESEND'; actorId: string; actorRole: string; organizerId: any }) {
-    const { invitee, tokenHash, source } = args;
-    const had = !!(invitee.credentialVersion || (await CredentialEvent.exists({ inviteeId: invitee._id })));
+  async recordIssuance(args: { invitee: any; tokenHash: string; source: 'SEND' | 'RESEND'; actorId: string; actorRole: string; organizerId: any; session?: ClientSession }) {
+    const { invitee, tokenHash, source, session } = args;
+    const had = !!(invitee.credentialVersion || (await CredentialEvent.exists({ inviteeId: invitee._id }).session(session ?? null)));
     const version = had ? (invitee.credentialVersion || 1) + 1 : 1;
     // every admission credential has an identity of its own; history rows about it carry it, and a replacement points at the one it replaced
     const credentialId = new mongoose.Types.ObjectId();
     const previousCredentialId = had ? invitee.credentialId : undefined;
-    await Invitee.updateOne({ _id: invitee._id }, { $set: { credentialVersion: version, credentialId } });
+    await Invitee.updateOne({ _id: invitee._id }, { $set: { credentialVersion: version, credentialId } }, { session });
     invitee.credentialVersion = version;
     invitee.credentialId = credentialId;
     const base = {
@@ -76,7 +64,7 @@ export const credentialService = {
     await CredentialEvent.create([
       { ...base, type: had ? 'REPLACED' : 'ISSUED', previousVersion: had ? version - 1 : undefined, previousCredentialId },
       { ...base, type: 'ACTIVATED' }
-    ], { ordered: true });
+    ], { ordered: true, session });
   },
 
   async revoke(actor: Actor, inviteeId: string, input: { category?: unknown; note?: unknown }) {
@@ -95,7 +83,7 @@ export const credentialService = {
     const updated: any = await Invitee.findOneAndUpdate(
       { _id: invitee._id, credentialRevokedAt: null },
       { $set: { credentialRevokedAt: now, credentialRevocation: { category, note, by: new mongoose.Types.ObjectId(actor.userId), at: now } } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) return { alreadyRevoked: true, invitee };
     const version = invitee.credentialVersion || 1;
@@ -169,7 +157,7 @@ export const credentialService = {
       const swapped: any = await Invitee.findOneAndUpdate(
         { _id: invitee._id, qrTokenHash: previousHash },
         { $set: { qrTokenHash: newHash, qrTokenCipher: cipher, credentialRevokedAt: null, credentialRevocation: null, credentialVersion: version, credentialId, ...adoption } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!swapped) throw err('CONFLICT');
       const [credentialEvent] = await CredentialEvent.create([
@@ -198,7 +186,7 @@ export const credentialService = {
       const swapped: any = await Invitee.findOneAndUpdate(
         { _id: invitee._id, qrTokenHash: previousHash },
         { $set: { qrTokenHash: newHash, qrTokenCipher: cipher, credentialRevokedAt: null, credentialRevocation: null, credentialVersion: version, credentialId, ...adoption } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!swapped) throw err('CONFLICT');
       try {
@@ -239,7 +227,7 @@ export const credentialService = {
       // a guest who was never reachable is reported, not silently skipped
       email: noChannel ? { status: 'UNAVAILABLE', attempts: 0, failureReason: 'No earlier invitation reached this guest on any channel' } : use(plan?.email),
       whatsapp: use(plan?.whatsapp)
-    }], { session });
+    }] as any[], { session });
     return doc;
   },
 

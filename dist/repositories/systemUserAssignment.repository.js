@@ -32,7 +32,7 @@ exports.systemUserAssignmentRepository = {
         return await SystemUserAssignment_1.SystemUserAssignment.findOne({ userId, eventId });
     },
     async update(assignmentId, data) {
-        return await SystemUserAssignment_1.SystemUserAssignment.findByIdAndUpdate(assignmentId, data, { new: true, runValidators: true })
+        return await SystemUserAssignment_1.SystemUserAssignment.findByIdAndUpdate(assignmentId, data, { returnDocument: 'after', runValidators: true })
             .populate('userId', 'fullName email phone role')
             .populate('sessionIds', 'name schedule')
             .populate('assignedBy', 'fullName email')

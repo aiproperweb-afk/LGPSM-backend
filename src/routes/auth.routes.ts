@@ -4,6 +4,7 @@ import {
   authRateLimiter,
   loginIpLimiter,
   loginAccountLimiter,
+  loginFailureLimiter,
   refreshRateLimiter,
   verifyEmailRateLimiter,
   resendVerificationRateLimiter,
@@ -50,8 +51,8 @@ const validate = (schema: any) => (req: Request, res: Response, next: NextFuncti
 router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 
 router.post('/register', authRateLimiter, validate(registerSchema), authController.register);
-router.post('/login', loginIpLimiter, loginAccountLimiter, validate(loginSchema), authController.login);
-router.post('/google', loginIpLimiter, validate(googleAuthSchema), authController.googleSignIn);
+router.post('/login', loginIpLimiter, loginFailureLimiter, loginAccountLimiter, validate(loginSchema), authController.login);
+router.post('/google', loginIpLimiter, loginFailureLimiter, validate(googleAuthSchema), authController.googleSignIn);
 router.post('/refresh', refreshRateLimiter, validate(refreshTokenSchema), authController.refresh);
 router.post('/logout', refreshRateLimiter, authController.logout);
 router.post('/forgot-password', authRateLimiter, validate(forgotPasswordSchema), authController.forgotPassword);

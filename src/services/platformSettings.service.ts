@@ -47,7 +47,7 @@ const platformRate = (settings: any): number => {
 
 async function load() {
   // Upsert so the defaults exist without a separate seeding step
-  return PlatformSettings.findOneAndUpdate({ key: KEY }, { $setOnInsert: { key: KEY } }, { new: true, upsert: true, setDefaultsOnInsert: true });
+  return PlatformSettings.findOneAndUpdate({ key: KEY }, { $setOnInsert: { key: KEY } }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
 }
 
 // The platform settings are read on almost every bill, notification and event, and change only when an administrator saves them (any write
@@ -71,7 +71,7 @@ export const platformSettingsService = {
 
   async updateEventFeatures(features: Partial<IEventFeatures>): Promise<IEventFeatures> {
     const set = Object.fromEntries(Object.entries(features).filter(([k]) => featureKeys.includes(k as any)).map(([k, v]) => [`eventFeatures.${k}`, !!v]));
-    const doc = await PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { new: true, upsert: true, setDefaultsOnInsert: true });
+    const doc = await PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
     return pick(doc!.eventFeatures, featureKeys);
   },
 
@@ -82,9 +82,9 @@ export const platformSettingsService = {
   async updateNotificationPreferences(prefs: Partial<INotificationPreferences>): Promise<INotificationPreferences> {
     // the in-app choices that so far followed the email ones are written down first, so changing email leaves them as they were
     const before = await this.getPushPreferences();
-    await PlatformSettings.updateOne({ key: KEY }, [{ $set: Object.fromEntries(notificationKeys.map((k) => [`pushPreferences.${k}`, { $ifNull: [`$pushPreferences.${k}`, before[k]] }])) }]);
+    await PlatformSettings.updateOne({ key: KEY }, [{ $set: Object.fromEntries(notificationKeys.map((k) => [`pushPreferences.${k}`, { $ifNull: [`$pushPreferences.${k}`, before[k]] }])) }], { updatePipeline: true });
     const set = Object.fromEntries(Object.entries(prefs).filter(([k]) => notificationKeys.includes(k as any)).map(([k, v]) => [`notificationPreferences.${k}`, !!v]));
-    const doc = await PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { new: true, upsert: true, setDefaultsOnInsert: true });
+    const doc = await PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
     return pick(doc!.notificationPreferences, notificationKeys);
   },
 
@@ -95,7 +95,7 @@ export const platformSettingsService = {
 
   async updatePushPreferences(prefs: Partial<INotificationPreferences>): Promise<INotificationPreferences> {
     const set = Object.fromEntries(Object.entries(prefs).filter(([k]) => notificationKeys.includes(k as any)).map(([k, v]) => [`pushPreferences.${k}`, !!v]));
-    await PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { new: true, upsert: true, setDefaultsOnInsert: true });
+    await PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
     return this.getPushPreferences();
   },
 
@@ -122,7 +122,7 @@ export const platformSettingsService = {
       Invitation.distinct('eventId', { status: InvitationDeliveryStatus.SENT }),
       Invitee.distinct('eventId', { cardDownloadedAt: { $ne: null } }).setOptions({ includeArchived: true } as any),
       Order.distinct('eventId', { kind: 'EVENT_BILL', status: OrderStatus.PAID }),
-      User.distinct('_id', { customRatePerInvitee: { $type: 'number' } })
+      User.distinct('_id', { customRatePerInvitee: { $type: 'number' } } as any)
     ]);
     const res = await Event.updateMany(
       {
@@ -183,7 +183,7 @@ export const platformSettingsService = {
   },
 
   async setOrganizerChannelRates(organizerId: string, rates: ChannelRates | null) {
-    await User.updateOne({ _id: organizerId, role: 'ORGANIZER' }, rates
+    await User.updateOne({ _id: organizerId, role: 'ORGANIZER' as any }, rates
       ? { $set: { customRates: rates, customRatePerInvitee: rates.whatsapp } }
       : { $set: { customRatePerInvitee: null }, $unset: { customRates: 1 } });
     if (!rates) await this.applyRateToUnsentEvents(platformRate(await load()), organizerId);
@@ -233,7 +233,7 @@ export const platformSettingsService = {
 
   async setOrganizerRate(actorId: string, organizerId: string, rate: number | null) {
     // (a single special price replaces per-channel ones)
-    await User.updateOne({ _id: organizerId, role: 'ORGANIZER' }, { $set: { customRatePerInvitee: rate }, $unset: { customRates: 1 } });
+    await User.updateOne({ _id: organizerId, role: 'ORGANIZER' as any }, { $set: { customRatePerInvitee: rate }, $unset: { customRates: 1 } });
     // back on the platform rate: their events with nothing sent take it
     if (rate === null) await this.applyRateToUnsentEvents(platformRate(await load()), organizerId);
     return this.rateForOrganizer(organizerId);

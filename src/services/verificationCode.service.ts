@@ -32,7 +32,7 @@ async function issue(key: string, target: string, deliver: (code: string) => Pro
   await VerificationCode.findOneAndUpdate(
     { key },
     { key, target, codeHash, expiresAt: new Date(now.getTime() + CODE_EXPIRY_MINUTES * 60 * 1000), attempts: 0, lastSentAt: now },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 }
 
@@ -65,7 +65,7 @@ export const verificationCodeService = {
     const record = await VerificationCode.findOneAndUpdate(
       { key, expiresAt: { $gt: new Date() }, attempts: { $lt: MAX_CODE_ATTEMPTS } },
       { $inc: { attempts: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!record) throw { statusCode: 400, code: 'CODE_EXPIRED', message: 'This code is no longer valid. Please ask for a new one.' };
     if (!(await bcrypt.compare(code, record.codeHash))) {

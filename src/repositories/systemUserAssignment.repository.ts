@@ -35,7 +35,7 @@ export const systemUserAssignmentRepository = {
   },
 
   async update(assignmentId: string, data: Partial<ISystemUserAssignment>): Promise<ISystemUserAssignment | null> {
-    return await SystemUserAssignment.findByIdAndUpdate(assignmentId, data, { new: true, runValidators: true })
+    return await SystemUserAssignment.findByIdAndUpdate(assignmentId, data, { returnDocument: 'after', runValidators: true })
       .populate('userId', 'fullName email phone role')
       .populate('sessionIds', 'name schedule')
       .populate('assignedBy', 'fullName email')

@@ -9,6 +9,7 @@ exports.lockReasonsBySet = lockReasonsBySet;
 exports.withEventLock = withEventLock;
 exports.listNames = listNames;
 exports.restoreBlock = restoreBlock;
+const sharedLock_1 = require("../utils/sharedLock");
 const Session_1 = require("../models/Session");
 const sessionSharing_1 = require("./sessionSharing");
 const sessionAccess_1 = require("../utils/sessionAccess");
@@ -86,11 +87,12 @@ function lockReasonsBySet(invitees, activity) {
 const lockedSetKeys = (invitees, activity) => new Set(lockReasonsBySet(invitees, activity).keys());
 exports.lockedSetKeys = lockedSetKeys;
 // Import and restore both read "who is on the list" and then write; running them one at a time per event stops a restore
-// and an upload from creating the same person twice. (In-process: a single backend instance; see docs for the limit.)
+// and an upload from creating the same person twice. Requests on this server queue in memory first; the shared lock then keeps
+// other server instances out, so a second or a backup server is safe to run.
 const chains = new Map();
 function withEventLock(eventId, fn) {
     const prev = chains.get(eventId) || Promise.resolve();
-    const run = prev.catch(() => undefined).then(fn);
+    const run = prev.catch(() => undefined).then(() => (0, sharedLock_1.withSharedLock)(`event:${eventId}`, fn));
     const tail = run.catch(() => undefined);
     chains.set(eventId, tail);
     tail.then(() => { if (chains.get(eventId) === tail)

@@ -19,6 +19,7 @@ const auth = (u: any) => ({ Authorization: `Bearer ${generateAccessToken(String(
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
+  await User.init(); // let the current indexes finish building first, or they collide with the drop below
   await User.collection.drop().catch(() => {});
   await User.collection.createIndex({ email: 1 }, { name: 'email_1', unique: true }); // the legacy index
   org = await User.create({ fullName: 'Rivu', email: 'rivu851@gmail.com', passwordHash: await hashPassword('Pass12345!'), role: Role.ORGANIZER, isActive: true, isEmailVerified: true });

@@ -1,3 +1,5 @@
+import type { NextFunction, Request, Response } from 'express';
+import { kv } from '../infra/kv';
 import rateLimit, { Options, ipKeyGenerator } from 'express-rate-limit';
 import { securityEvent } from '../utils/securityLog';
 import { KvRateLimitStore } from '../infra/kv/rateLimitStore';
@@ -30,12 +32,33 @@ export const loginIpLimiter = rateLimit({
   handler: logged('loginIpLimiter'),
   store: new KvRateLimitStore('loginIpLimiter'),
   windowMs: 15 * 60 * 1000,
-  max: 150,
+  max: 1500,
   message: { success: false, message: 'Too many sign-in attempts from this network. Please try again in 15 minutes.' },
   standardHeaders: true,
   legacyHeaders: false,
   skip: skipInTest,
 });
+
+/**
+ * Counts, per network, only requests that were refused, and only once they have been: many people doing the right thing at the same moment
+ * from one venue or one mobile carrier are never mistaken for somebody guessing.
+ */
+const refusalLimiter = (name: string, max: number, windowMs: number, message: string) => async (req: Request, res: Response, next: NextFunction) => {
+  if (skipInTest()) return next();
+  const key = `${name}:${ipKeyGenerator(req.ip || '')}`;
+  try {
+    if (Number(await kv.get(key)) >= max) {
+      securityEvent('RATE_LIMITED', req, { limiter: name });
+      res.setHeader('Retry-After', String(windowMs / 1000));
+      return res.status(429).json({ success: false, message });
+    }
+  } catch { /* the limit is a safeguard: its own failure never stops anybody */ }
+  res.on('finish', () => { if (res.statusCode >= 400 && res.statusCode < 500 && res.statusCode !== 429) void kv.incr(key, windowMs).catch(() => undefined); });
+  return next();
+};
+
+/** Failed sign-ins: 150 per 15 minutes, whichever accounts they were for */
+export const loginFailureLimiter = refusalLimiter('loginFailureLimiter', 150, 15 * 60 * 1000, 'Too many failed sign-in attempts from this network. Please try again in 15 minutes.');
 
 const loginIdentifier = (req: any) => String(req.body?.email || req.body?.phone || '').trim().toLowerCase().slice(0, 200);
 
@@ -172,18 +195,8 @@ export const publicInvitationLimiter = rateLimit({
   skip: skipInTest,
 });
 
-/** Guessing links: only lookups that FAIL (unknown or expired token) are counted here, so real guests are never slowed by it. */
-export const publicInvitationMissLimiter = rateLimit({
-  handler: logged('publicInvitationMissLimiter'),
-  store: new KvRateLimitStore('publicInvitationMissLimiter'),
-  windowMs: 15 * 60 * 1000,
-  max: 60,
-  message: { success: false, message: 'Too many requests from this network. Please try again later.' },
-  standardHeaders: false,
-  legacyHeaders: false,
-  skipSuccessfulRequests: true,
-  skip: skipInTest,
-});
+/** Guessing links: only lookups that failed (unknown or expired token) are counted here, so real guests are never slowed by it. */
+export const publicInvitationMissLimiter = refusalLimiter('publicInvitationMissLimiter', 60, 15 * 60 * 1000, 'Too many requests from this network. Please try again later.');
 
 /**
  * Live card preview in the Add Event form: rendering an image is far more expensive than a normal request, and the

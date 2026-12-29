@@ -1,6 +1,6 @@
 import { auditAction } from '../middlewares/auditAction';
 import { requireVerifiedOrganizer } from '../middlewares/requireVerifiedOrganizer';
-import { invitationSendLimiter } from '../middlewares/rateLimiter';
+import { invitationSendLimiter, cardPreviewLimiter } from '../middlewares/rateLimiter';
 import { Router, Request, Response, NextFunction } from 'express';
 import { invitationController } from '../controllers/invitation.controller';
 import { authenticate } from '../middlewares/authenticate';
@@ -29,8 +29,11 @@ router.post('/send', authorizeRoles(Role.ORGANIZER, Role.ADMIN), requireVerified
 // POST /api/v1/events/:eventId/invitations/resend
 router.post('/resend', authorizeRoles(Role.ORGANIZER, Role.ADMIN), requireVerifiedOrganizer, invitationSendLimiter, validate(resendInvitationSchema), auditAction({ action: 'INVITATION_RESEND', entityType: 'Invitation', critical: true, describe: 'Invitations re-dispatched (previous credential superseded)' }), invitationController.resendInvitations);
 
+// GET /api/v1/events/:eventId/invitations/jobs/current  and  /jobs/:jobId : how a send that goes on in the background is doing
+router.get('/jobs/:jobId', authorizeRoles(Role.ORGANIZER, Role.ADMIN), invitationController.sendProgress);
+
 // GET /api/v1/events/:eventId/invitations/preview
-router.get('/preview', authorizeRoles(Role.ORGANIZER, Role.ADMIN), invitationController.previewInvitationCard);
+router.get('/preview', authorizeRoles(Role.ORGANIZER, Role.ADMIN), cardPreviewLimiter, invitationController.previewInvitationCard);
 
 // GET /api/v1/events/:eventId/invitations
 router.get('/', authorizeRoles(Role.ORGANIZER, Role.ADMIN), invitationController.getInvitations);

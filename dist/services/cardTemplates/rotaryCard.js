@@ -8,6 +8,7 @@ exports.rotaryDates = rotaryDates;
 exports.renderRotaryCard = renderRotaryCard;
 const fs_1 = __importDefault(require("fs"));
 const sharp_1 = __importDefault(require("sharp"));
+const artwork_1 = require("./artwork");
 const assetPath_1 = require("../../utils/assetPath");
 const fonts_1 = require("./fonts");
 const masterCard_1 = require("./masterCard");
@@ -71,10 +72,9 @@ async function inkWidth(attrs, inner) {
     return trimmed.info.width;
 }
 const round2 = (n) => Math.round(n * 100) / 100;
-let art;
 async function renderRotaryCard(input) {
     await (0, fonts_1.ensureCardFonts)();
-    art = art ?? fs_1.default.readFileSync((0, assetPath_1.assetPath)('cardTemplates', 'themes', 'rotary-muktodhara.jpg'));
+    const art = await (0, artwork_1.artwork)('rotary-muktodhara', () => fs_1.default.readFileSync((0, assetPath_1.assetPath)('cardTemplates', 'themes', 'rotary-muktodhara.jpg')));
     const text = (value, y, family, weight, size, extra = '', fill = INK) => `<text x="${CENTRE}" y="${y}" text-anchor="middle" font-family="${(0, fonts_1.fontStack)(family)}" font-weight="${weight}" font-size="${size}" fill="${fill}"${extra}>${value}</text>`;
     const svg = [];
     const layers = [];
@@ -141,7 +141,7 @@ async function renderRotaryCard(input) {
         svg.push(`<circle cx="${FOOD.x + FOOD.size / 2}" cy="${FOOD.y + FOOD.size / 2}" r="22" fill="${dye ?? '#ffffff'}"${dye ? '' : ' stroke="#CFC6BA" stroke-width="2.5"'}/>`);
     }
     const overlay = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${exports.ROTARY_WIDTH}" height="${exports.ROTARY_HEIGHT}">${svg.join('')}</svg>`);
-    const card = await (0, sharp_1.default)(art).composite([{ input: overlay, left: 0, top: 0 }, ...layers]).png().toBuffer();
+    const card = await (0, artwork_1.onArtwork)(art).composite([{ input: overlay, left: 0, top: 0 }, ...layers]).png().toBuffer();
     // full size for cards that are sent or printed; previews ask for a smaller one in the other designs' terms
     return input.scale ? (0, sharp_1.default)(card).resize(Math.round(masterCard_1.MASTER_WIDTH * input.scale)).png().toBuffer() : card;
 }

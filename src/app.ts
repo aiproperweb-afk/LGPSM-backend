@@ -1,4 +1,5 @@
 import { friendlyErrors } from './middlewares/friendlyErrors';
+import { floodGuard } from './middlewares/floodGuard';
 import { requestId } from './middlewares/requestId';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -41,16 +42,6 @@ app.set('trust proxy', 1);
 
 // Security and Middleware
 app.use(helmet());
-// JSON lists compress to a fraction of their size: less to send, so faster on a slow connection and less for the host to carry. Files that are
-// already compressed (the card zips) are left alone by the middleware's own content-type check.
-app.use(compression({ threshold: 1024 }));
-app.use(requestId);
-app.use(friendlyErrors);
-// Per-request logging (method, path, status, response time). Silenced during
-// the test suite so Jest output stays readable.
-if (env.NODE_ENV !== 'test') {
-  app.use(requestLogger());
-}
 // Browsers send the origin without a trailing slash, so entries are normalised before matching
 const allowedOrigins = [
   env.FRONTEND_URL,
@@ -69,8 +60,21 @@ app.use(cors({
   exposedHeaders: ['X-Invitation-Qr', 'Idempotent-Replay'],
   credentials: true,
 }));
+// Before anything that costs work (compressing, logging, reading a body, the database), and after CORS so that a browser can read the answer
+app.use(floodGuard);
+// JSON lists compress to a fraction of their size: less to send, so faster on a slow connection and less for the host to carry. Files that are
+// already compressed (the card zips) are left alone by the middleware's own content-type check.
+app.use(compression({ threshold: 1024 }));
+app.use(requestId);
+app.use(friendlyErrors);
+// Per-request logging (method, path, status, response time). Silenced during
+// the test suite so Jest output stays readable.
+if (env.NODE_ENV !== 'test') {
+  app.use(requestLogger());
+}
 // The raw bytes are kept so webhook signatures can be verified against exactly what the sender signed
 app.use(express.json({
+  limit: '256kb', // the longest list of guests one request may name (5,000) fits
   verify: (req, _res, buf) => {
     (req as any).rawBody = buf;
   }

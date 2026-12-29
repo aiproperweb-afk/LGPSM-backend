@@ -69,9 +69,9 @@ exports.templateRepository = {
         return await Template_1.Template.findById(id).populate('categoryId', CATEGORY_FIELDS);
     },
     async update(id, updateData) {
-        return await Template_1.Template.findByIdAndUpdate(id, updateData, { new: true });
+        return await Template_1.Template.findByIdAndUpdate(id, updateData, { returnDocument: 'after' });
     },
     async delete(id) {
-        return await Template_1.Template.findByIdAndUpdate(id, { isActive: false }, { new: true });
+        return await Template_1.Template.findByIdAndUpdate(id, { isActive: false }, { returnDocument: 'after' });
     }
 };

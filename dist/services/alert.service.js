@@ -72,12 +72,13 @@ exports.alertService = {
      * Returns nothing; like every alert it never fails the action that caused it.
      */
     async rollup(userIds, opts) {
+        const by = opts.by ?? 1;
         await safely(opts.title, async () => {
             const since = new Date(Date.now() - opts.windowMinutes * 60_000);
             for (const userId of userIds) {
-                const existing = await Notification_1.Notification.findOne({ userId, type: opts.type, entityId: opts.entityId, createdAt: { $gte: since } }).sort({ createdAt: -1 });
+                const existing = await Notification_1.Notification.findOne({ userId: userId, type: opts.type, entityId: opts.entityId, createdAt: { $gte: since } }).sort({ createdAt: -1 });
                 if (existing) {
-                    const count = (existing.count ?? 1) + 1;
+                    const count = (existing.count ?? 1) + by;
                     const minutes = Math.max(1, Math.round((Date.now() - existing.createdAt.getTime()) / 60_000));
                     existing.count = count;
                     existing.message = opts.describe(count, minutes);
@@ -85,13 +86,13 @@ exports.alertService = {
                     await existing.save();
                 }
                 else {
-                    await Notification_1.Notification.create(toDoc(userId, { type: opts.type, title: opts.title, message: opts.describe(1, 1), entityType: opts.entityType, entityId: opts.entityId, count: 1 }));
+                    await Notification_1.Notification.create(toDoc(userId, { type: opts.type, title: opts.title, message: opts.describe(by, 1), entityType: opts.entityType, entityId: opts.entityId, count: by }));
                 }
             }
         });
     },
     // Check-ins at the door: the event's organizer and the administrators see a running count while guests arrive
-    async guestCheckedIn(event, staffName) {
+    async guestCheckedIn(event, staffName, by = 1) {
         await safely('guest check-in', async () => {
             const prefs = await platformSettings_service_1.platformSettingsService.getPushPreferences();
             const admins = prefs.guestCheckIns ? (await User_1.User.find({ role: User_1.Role.ADMIN, isActive: true }).select('_id').lean()).map((a) => a._id) : [];
@@ -102,6 +103,7 @@ exports.alertService = {
                 entityType: 'Event',
                 entityId: event._id,
                 windowMinutes: 30,
+                by,
                 title: 'Guests are checking in',
                 describe: (count, minutes) => `${count} ${count === 1 ? 'guest has' : 'guests have'} checked in to "${event.title}" in ${minutesText(minutes)} (latest scanned by ${staffName}).`
             });

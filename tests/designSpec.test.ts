@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { CANVAS_PRESETS, CanvasPresetId, parseDesignSpec, safeParseDesignSpec, DesignSpec } from '../src/services/cardTemplates/designSpec';
 import { renderDesignSpec, adjustForEmptyGuestLines } from '../src/services/cardTemplates/specRenderer';
 import { buildSpecTexts } from '../src/services/cardTemplates/content';
-import { convertStitchDesign } from '../src/services/stitch/stitch.converter';
+import { convertStitchDesign, nestedTooDeep } from '../src/services/stitch/stitch.converter';
 import { SAMPLE_TEXTS } from '../src/services/stitch/sampleData';
 import { decodeQr } from './helpers/qr';
 
@@ -214,5 +214,16 @@ describe('a card whose guest lines are empty', () => {
   it('is left alone when the design has no guest lines at all', () => {
     const noSlots = { ...spec, elements: spec.elements.filter((e: any) => e.role !== 'inviteeName' && e.role !== 'inviteeMeta') };
     expect(adjustForEmptyGuestLines(noSlots, { title: 'Gala' })).toBe(noSlots.elements);
+  });
+});
+
+describe('absurdly nested pages', () => {
+  it('are refused before they are parsed; ordinary pages, unclosed tags and drawings are not', async () => {
+    const deep = '<div>'.repeat(20000);
+    const r = await convertStitchDesign({ html: deep, screenshot: Buffer.alloc(0), kind: 'INVITATION', preset: 'INVITATION_PORTRAIT' });
+    expect(r).toMatchObject({ ready: false, notes: ['The generated design was too complicated to convert'] });
+    expect(nestedTooDeep(fixture('stitch-gala.html').toString('utf8'))).toBe(false);
+    expect(nestedTooDeep('<img src="a"><br>'.repeat(5000) + '<path d="M0"/>'.repeat(5000) + '<div><p>x</p></div>'.repeat(5000))).toBe(false);
+    const at = Date.now(); for (const bad of ['<br '.repeat(300000), '<' + 'a'.repeat(1_400_000), '<br' + ' x'.repeat(700_000)]) nestedTooDeep(bad); expect(Date.now() - at).toBeLessThan(2000);
   });
 });

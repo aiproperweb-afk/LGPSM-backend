@@ -63,7 +63,7 @@ export const passNoticeService = {
       const claimed: any = await PassNotice.findOneAndUpdate(
         { _id: noticeId, [`${key}.status`]: { $in: sendable } },
         { $set: { [`${key}.status`]: 'SENDING', [`${key}.lastAttemptAt`]: new Date() }, $inc: { [`${key}.attempts`]: 1 } },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean();
       if (!claimed) continue;
       const outcome = await this.sendOne(key, claimed);

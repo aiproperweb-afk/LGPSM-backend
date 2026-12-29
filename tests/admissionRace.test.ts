@@ -142,6 +142,23 @@ describe('check-in vs cancel/close: one well-defined order (transactions)', () =
     expect(start).toHaveBeenCalled();
   });
 
+  it('a rush of scans, each pass shown at three doors at once: one record each, the rest refused, and the counter agrees', async () => {
+    const results = await Promise.all([...raws, ...raws, ...raws].map(scan));
+    expect(results.filter((r) => r.status === 201)).toHaveLength(raws.length);
+    for (const r of results.filter((x) => x.status !== 201)) { expect(r.status).toBe(409); expect(r.body.code).toBe('ALREADY_CHECKED_IN'); }
+    expect(await CheckIn.countDocuments({ eventId: event._id })).toBe(raws.length);
+    expect(((await Event.findById(event._id)) as any).admissionSeq).toBe(raws.length);
+  }, 60_000);
+
+  it('a family pass scanned at many doors at once lets in exactly its number of guests', async () => {
+    await Invitee.updateOne({ name: 'G0' }, { guestCount: 4 });
+    const results = await Promise.all(Array.from({ length: 10 }, () => scan(raws[0])));
+    expect(results.filter((r) => r.status === 201 || r.status === 200)).toHaveLength(4);
+    const rows: any[] = await CheckIn.find({ eventId: event._id }).lean();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].scanCount).toBe(4);
+  }, 60_000);
+
   it('a rejected scan leaves no trace: no record and no counter movement', async () => {
     await request(app).post(`/api/v1/events/${event._id}/cancel`).set(auth(tOrg)).send({});
     const before: any = await Event.findById(event._id);

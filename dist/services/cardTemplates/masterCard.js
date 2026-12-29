@@ -8,6 +8,7 @@ exports.fit = fit;
 exports.renderMasterCard = renderMasterCard;
 const fs_1 = __importDefault(require("fs"));
 const sharp_1 = __importDefault(require("sharp"));
+const artwork_1 = require("./artwork");
 const assetPath_1 = require("../../utils/assetPath");
 const fonts_1 = require("./fonts");
 /**
@@ -208,11 +209,11 @@ async function renderMasterCard(input) {
         block.draw(y, svg, layers);
         y += block.height;
     });
-    const base = await (0, sharp_1.default)(background()).resize(width, height, { fit: 'fill', kernel: 'lanczos3' }).png().toBuffer();
+    const base = await (0, artwork_1.artwork)('master', background, { width, height });
     // text and the QR box first, then the pictures on top (the QR code sits inside its box)
     const composites = [];
     if (svg.length)
         composites.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${svg.join('')}</svg>`), left: 0, top: 0 });
     composites.push(...layers);
-    return (0, sharp_1.default)(base).composite(composites).png({ compressionLevel: 6 }).toBuffer();
+    return (0, artwork_1.onArtwork)(base).composite(composites).png({ compressionLevel: 4 }).toBuffer();
 }

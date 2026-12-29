@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { invitationService, SKIPPED_ALREADY_INVITED } from '../services/invitation.service';
+import { invitationJobService } from '../services/invitationJob.service';
 import { DeliveryChannel } from '../models/Invitation';
 import { shapePreview } from '../utils/previewImage';
 import { pageParams } from '../utils/query';
@@ -42,6 +43,10 @@ export const invitationController = {
       }
 
       if (req.body.payLater && user.role !== 'ADMIN') return res.status(403).json({ success: false, message: 'Only an administrator can choose Pay Later.' });
+      if (req.body.background === true) {
+        const job = await invitationJobService.start({ kind: 'SEND', eventId, user, ids: inviteeIds, channel: selectedChannel || DeliveryChannel.EMAIL, payLater: req.body.payLater === true });
+        return res.status(202).json({ success: true, message: 'Your invitations are being sent.', job });
+      }
       const results = await invitationService.sendInvitations(eventId, user, inviteeIds, selectedChannel || DeliveryChannel.EMAIL, { payLater: req.body.payLater === true });
       return res.status(200).json({ success: true, message: 'Invitations processed successfully', results, summary: deliverySummary(results) });
     } catch (error: any) {
@@ -66,6 +71,10 @@ export const invitationController = {
       };
 
       if (req.body.payLater && user.role !== 'ADMIN') return res.status(403).json({ success: false, message: 'Only an administrator can choose Pay Later.' });
+      if (req.body.background === true) {
+        const job = await invitationJobService.start({ kind: 'RESEND', eventId, user, ids: invitationIds, channel, payLater: req.body.payLater === true });
+        return res.status(202).json({ success: true, message: 'Your invitations are being sent again.', job });
+      }
       const results = await invitationService.resendInvitations(eventId, user, invitationIds, channel, { payLater: req.body.payLater === true });
       // every chosen guest already has the invitation: nothing was sent and nothing was charged
       if (results.length > 0 && results.every((r: any) => r.status === 'SKIPPED' && r.failureReason === SKIPPED_ALREADY_INVITED)) {
@@ -81,6 +90,19 @@ export const invitationController = {
       if (error.message === 'INVALID_INVITATIONS') return res.status(400).json({ error: 'Bad Request', message: 'One or more invitations do not belong to this event' });
       console.error('Request failed:', error?.message);
       return res.status(500).json({ error: 'Internal Server Error', message: 'Something went wrong. Please try again.' });
+    }
+  },
+
+  async sendProgress(req: Request, res: Response) {
+    try {
+      const { userId, role } = (req as any).user;
+      const jobId = req.params.jobId as string;
+      const job = await invitationJobService.progress(req.params.eventId as string, { userId, role }, jobId === 'current' ? undefined : jobId);
+      if (!job && jobId !== 'current') return res.status(404).json({ success: false, message: 'This send was not found.' });
+      return res.status(200).json({ success: true, job });
+    } catch (error: any) {
+      console.error('Request failed:', error?.message);
+      return res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
     }
   },
 

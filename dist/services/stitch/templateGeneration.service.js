@@ -114,7 +114,7 @@ async function sweepOrphanMedia(force = false) {
 async function startOf(jobId) {
     const now = new Date();
     const lease = new Date(now.getTime() + env_1.env.STITCH_TIMEOUT_MS * 3 + 60000);
-    return TemplateGenerationJob_1.TemplateGenerationJob.findOneAndUpdate({ _id: jobId, status: 'QUEUED' }, { $set: { status: 'RUNNING', startedAt: now, leaseExpiresAt: lease } }, { new: true });
+    return TemplateGenerationJob_1.TemplateGenerationJob.findOneAndUpdate({ _id: jobId, status: 'QUEUED' }, { $set: { status: 'RUNNING', startedAt: now, leaseExpiresAt: lease } }, { returnDocument: 'after' });
 }
 /** Starts as many queued jobs as the concurrency limit allows. */
 async function pump() {
@@ -271,7 +271,7 @@ async function processJob(job) {
         if (variants.length === 0)
             throw new stitch_provider_1.StitchProviderError('MALFORMED', 'No designs returned');
         const status = variants.some((v) => v.ready) ? 'SUCCEEDED' : 'CONCEPT_ONLY';
-        const updated = await TemplateGenerationJob_1.TemplateGenerationJob.findOneAndUpdate({ _id: job._id, status: 'RUNNING' }, { $set: { status, variants, finishedAt: new Date() }, $unset: { leaseExpiresAt: 1 } }, { new: true });
+        const updated = await TemplateGenerationJob_1.TemplateGenerationJob.findOneAndUpdate({ _id: job._id, status: 'RUNNING' }, { $set: { status, variants, finishedAt: new Date() }, $unset: { leaseExpiresAt: 1 } }, { returnDocument: 'after' });
         // The job was deleted or failed (lease ran out) while the provider worked: do not leave its images behind
         if (!updated)
             await Media_1.Media.deleteMany({ originalName: new RegExp(`^${MEDIA_PREFIX}${job._id}:`) });

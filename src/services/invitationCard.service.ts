@@ -1,5 +1,6 @@
 import fs from 'fs';
 import sharp from 'sharp';
+import { drawCard } from '../utils/cardSlots';
 import QRCode from 'qrcode';
 import type { CardDesign } from '../models/Template';
 import { assetPath } from '../utils/assetPath';
@@ -24,6 +25,8 @@ export interface CardSessionData {
 }
 
 export interface InvitationCardData {
+  /** one of many being sent: cards somebody is looking at are drawn before it */
+  forLargeSend?: boolean;
   /** the number printed under this guest's QR code, for designs that carry one */
   cardNumber?: string;
   invitee: {
@@ -508,7 +511,16 @@ export const invitationCardService = {
     return buildClassicSVG(data);
   },
 
-  async generateInvitationCardPNG(data: InvitationCardData): Promise<Buffer> {
+  /** Draws one card nobody sees, so that the fonts and the usual design are ready */
+  async warmUp(): Promise<void> {
+    await this.generateInvitationCardPNG({ invitee: { name: 'Guest' }, event: { title: 'Event', venue: 'Venue', startIso: new Date() }, sessions: [], cardDesign: 'MASTER', forLargeSend: true });
+  },
+
+  generateInvitationCardPNG(data: InvitationCardData): Promise<Buffer> {
+    return drawCard(() => this.drawInvitationCard(data), data.forLargeSend);
+  },
+
+  async drawInvitationCard(data: InvitationCardData): Promise<Buffer> {
     if (data.cardDesign === 'MASTER' && !data.designSpec) return renderMasterCard(await columnCardInput(data));
     if (data.cardDesign === ROTARY_DESIGN && !data.designSpec) {
       const input = await columnCardInput(data);

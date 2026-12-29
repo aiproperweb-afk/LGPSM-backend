@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import sharp from 'sharp';
 import { assetPath } from '../../utils/assetPath';
@@ -97,6 +98,26 @@ export const fontFileFor = (family: string, weight: number): string | null => {
   const best = candidates.sort((a, b) => Math.abs(+a.split(':')[1] - weight) - Math.abs(+b.split(':')[1] - weight))[0];
   return path.join(FONT_DIR, FONT_FILES[best]);
 };
+
+/**
+ * Tells the text renderer about the bundled fonts before it starts. It draws on several threads and each one keeps its own list of fonts, so
+ * a font added later is only sure to be known to the thread that added it: guests of one event could get cards in different fonts. Named in
+ * the configuration it starts from, every thread has them all from the first card on. Must run before anything draws text.
+ */
+function installFonts(): void {
+  if (process.env.FONTCONFIG_FILE || !fs.existsSync(FONT_DIR)) return; // (a host with its own arrangement keeps it)
+  try {
+    // a private folder of our own: a shared temporary folder is open to other users of the machine
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'card-fonts-'));
+    const xml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const file = path.join(dir, 'fonts.conf');
+    fs.writeFileSync(file, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${xml(FONT_DIR)}</dir><cachedir>${xml(path.join(dir, 'cache'))}</cachedir></fontconfig>`);
+    process.env.FONTCONFIG_FILE = file;
+  } catch (err) {
+    console.warn('[cards] Fonts could not be set up for every thread:', err instanceof Error ? err.message : 'unknown error');
+  }
+}
+if (process.env.NODE_ENV !== 'test') installFonts();
 
 let registration: Promise<void> | null = null;
 

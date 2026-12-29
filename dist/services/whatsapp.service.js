@@ -5,6 +5,7 @@ exports.normalizePhoneNumber = normalizePhoneNumber;
 exports.describeWhatsAppError = describeWhatsAppError;
 const friendlyError_1 = require("../utils/friendlyError");
 const env_1 = require("../config/env");
+const providerCalls_1 = require("../utils/providerCalls");
 function normalizePhoneNumber(phone) {
     if (!phone || typeof phone !== 'string')
         return '';
@@ -33,6 +34,8 @@ function describeWhatsAppError(message) {
         default: return (0, friendlyError_1.friendlyError)(raw, undefined, 'WhatsApp delivery failed');
     }
 }
+/** Meta's ways of saying "slow down" (the application's, the account's and the number's own limits): the message was not taken */
+const tooFast = (response, data) => response.status === 429 || [4, 80007, 130429].includes(Number(data?.error?.code));
 exports.whatsappService = {
     normalizePhoneNumber,
     /** Can this server send WhatsApp messages at all? Nobody is asked to pay for them while it cannot. */
@@ -60,10 +63,13 @@ exports.whatsappService = {
                 Authorization: `Bearer ${accessToken}`,
             },
             body: formData,
+            signal: AbortSignal.timeout(30_000),
         });
         const data = await response.json();
         if (!response.ok || !data.id) {
             const errMsg = data.error?.message || data.error?.error_data?.details || 'Media upload failed';
+            if (tooFast(response, data))
+                throw new providerCalls_1.ProviderBusy(`WHATSAPP_MEDIA_UPLOAD_FAILED: ${errMsg}`, (0, providerCalls_1.retryAfterMs)(response.headers?.get?.('retry-after')));
             throw new Error(`WHATSAPP_MEDIA_UPLOAD_FAILED: ${errMsg}`);
         }
         return data.id;
@@ -127,10 +133,13 @@ exports.whatsappService = {
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(20_000),
         });
         const data = await response.json();
         if (!response.ok) {
             const errMsg = data.error?.message || data.error?.error_data?.details || 'WhatsApp API request failed';
+            if (tooFast(response, data))
+                throw new providerCalls_1.ProviderBusy(`WHATSAPP_TEMPLATE_SEND_FAILED: ${errMsg}`, (0, providerCalls_1.retryAfterMs)(response.headers?.get?.('retry-after')));
             throw new Error(`WHATSAPP_TEMPLATE_SEND_FAILED: ${errMsg}`);
         }
         const messageId = data.messages?.[0]?.id || '';
@@ -311,8 +320,8 @@ exports.whatsappService = {
         return { messageId: data.messages?.[0]?.id || '' };
     },
     async sendInvitationWhatsApp(params) {
-        const mediaId = await this.uploadMedia(params.qrBuffer);
-        const { messageId } = await this.sendTemplateMessage({
+        const mediaId = await (0, providerCalls_1.callProvider)('whatsapp', () => this.uploadMedia(params.qrBuffer), true);
+        const { messageId } = await (0, providerCalls_1.callProvider)('whatsapp', () => this.sendTemplateMessage({
             recipientPhone: params.recipientPhone,
             mediaId,
             inviteeName: params.inviteeName,
@@ -320,7 +329,7 @@ exports.whatsappService = {
             eventDate: params.eventDate,
             eventTime: params.eventTime,
             venue: params.venue,
-        });
+        }), true);
         return { messageId, mediaId };
     },
 };

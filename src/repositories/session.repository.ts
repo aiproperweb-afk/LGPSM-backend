@@ -29,7 +29,7 @@ export const sessionRepository = {
   },
 
   async update(sessionId: string, data: Partial<ISession>): Promise<ISession | null> {
-    return await Session.findByIdAndUpdate(sessionId, data, { new: true, runValidators: true });
+    return await Session.findByIdAndUpdate(sessionId, data, { returnDocument: 'after', runValidators: true });
   },
 
   async delete(sessionId: string): Promise<ISession | null> {

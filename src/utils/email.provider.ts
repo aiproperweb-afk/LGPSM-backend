@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { callProvider, ProviderBusy, retryAfterMs } from './providerCalls';
 import { publicApiUrl } from './publicUrl';
 export { publicApiUrl };
 
@@ -60,26 +61,33 @@ const sendViaBrevoApi = async (apiKey: string, to: string, subject: string, html
     if (!res.ok) {
       // Brevo says why in a short JSON message (for example an unverified sender); the response never contains our key
       const detail = await res.json().then((j: any) => `${j?.code ?? ''} ${j?.message ?? ''}`.trim()).catch(() => '');
+      if (res.status === 429 || res.status === 503) throw new ProviderBusy('FAILED_TO_SEND_EMAIL', retryAfterMs(res.headers?.get('retry-after')));
       console.error('Email Delivery Error: Brevo API responded with', res.status, detail);
       throw new Error('FAILED_TO_SEND_EMAIL');
     }
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message === 'FAILED_TO_SEND_EMAIL') throw error;
+    if (error instanceof ProviderBusy || (error instanceof Error && error.message === 'FAILED_TO_SEND_EMAIL')) throw error;
     console.error('Email Delivery Error:', error instanceof Error ? error.message : 'Unknown error');
     throw new Error('FAILED_TO_SEND_EMAIL');
   }
 };
 
+// One set of mail connections, kept open and shared: opening and signing in to a new one for every email takes longer than the email itself,
+// and mail servers refuse a sender that keeps doing it. Replaced only when the settings change.
+let mailer: { settings: string; transporter: ReturnType<typeof nodemailer.createTransport> } | undefined;
+
+/** `patient`: part of a large send, so it may wait when the mail service asks to slow down (see callProvider) */
 export const sendEmail = async (
   to: string,
   subject: string,
   html: string,
-  attachments?: EmailAttachment[]
+  attachments?: EmailAttachment[],
+  options: { patient?: boolean } = {}
 ) => {
   const brevoApiKey = process.env.BREVO_API_KEY;
   if (brevoApiKey) {
-    return sendViaBrevoApi(brevoApiKey, to, subject, html, attachments);
+    return callProvider('brevo', () => sendViaBrevoApi(brevoApiKey, to, subject, html, attachments), options.patient);
   }
 
   const host = process.env.SMTP_HOST;
@@ -93,31 +101,37 @@ export const sendEmail = async (
     throw new Error('PROVIDER_NOT_CONFIGURED');
   }
 
-  const transporter = nodemailer.createTransport({
-    host,
-    port: parseInt(port || '587', 10),
-    // port 465 is TLS from the first byte (SMTPS); 587 and 25 start plain and upgrade (STARTTLS). SMTP_SECURE=true/false overrides.
-    secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : parseInt(port || '587', 10) === 465,
-    // Without these a blocked or unreachable SMTP host leaves the request hanging for minutes
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-    auth: {
-      user,
-      pass
-    }
-  });
-
-
+  const settings = JSON.stringify([host, port, user, pass, process.env.SMTP_SECURE]);
+  if (mailer?.settings !== settings) {
+    mailer?.transporter.close?.();
+    mailer = { settings, transporter: nodemailer.createTransport({
+      pool: true,
+      maxConnections: 5,
+      maxMessages: 100,
+      host,
+      port: parseInt(port || '587', 10),
+      // port 465 is TLS from the first byte (SMTPS); 587 and 25 start plain and upgrade (STARTTLS). SMTP_SECURE=true/false overrides.
+      secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : parseInt(port || '587', 10) === 465,
+      // Without these a blocked or unreachable SMTP host leaves the request hanging for minutes
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+      auth: { user, pass }
+    }) };
+  }
+  const { transporter } = mailer;
 
   try {
-    const info = await transporter.sendMail({
+    await callProvider('smtp', () => transporter.sendMail({
       from: process.env.SMTP_FROM || '"Event Management Platform" <noreply@events.local>',
       to,
       subject,
       html,
       attachments
-    });
+    }).catch((e: any) => {
+      // a 4xx answer is the mail server's "not now, try again": the message was not taken
+      throw e?.responseCode >= 400 && e?.responseCode < 500 ? new ProviderBusy(e.message) : e;
+    }), options.patient);
     // Do not log PII or full response unless in debug mode
     return true;
   } catch (error) {

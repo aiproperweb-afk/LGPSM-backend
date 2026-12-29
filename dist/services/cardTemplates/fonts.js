@@ -7,6 +7,7 @@ exports.fontFileFor = exports.fontStack = exports.FALLBACK_FAMILIES = exports.FO
 exports.ensureCardFonts = ensureCardFonts;
 exports.measureText = measureText;
 const fs_1 = __importDefault(require("fs"));
+const os_1 = __importDefault(require("os"));
 const path_1 = __importDefault(require("path"));
 const sharp_1 = __importDefault(require("sharp"));
 const assetPath_1 = require("../../utils/assetPath");
@@ -103,6 +104,28 @@ const fontFileFor = (family, weight) => {
     return path_1.default.join(exports.FONT_DIR, FONT_FILES[best]);
 };
 exports.fontFileFor = fontFileFor;
+/**
+ * Tells the text renderer about the bundled fonts before it starts. It draws on several threads and each one keeps its own list of fonts, so
+ * a font added later is only sure to be known to the thread that added it: guests of one event could get cards in different fonts. Named in
+ * the configuration it starts from, every thread has them all from the first card on. Must run before anything draws text.
+ */
+function installFonts() {
+    if (process.env.FONTCONFIG_FILE || !fs_1.default.existsSync(exports.FONT_DIR))
+        return; // (a host with its own arrangement keeps it)
+    try {
+        // a private folder of our own: a shared temporary folder is open to other users of the machine
+        const dir = fs_1.default.mkdtempSync(path_1.default.join(os_1.default.tmpdir(), 'card-fonts-'));
+        const xml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const file = path_1.default.join(dir, 'fonts.conf');
+        fs_1.default.writeFileSync(file, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${xml(exports.FONT_DIR)}</dir><cachedir>${xml(path_1.default.join(dir, 'cache'))}</cachedir></fontconfig>`);
+        process.env.FONTCONFIG_FILE = file;
+    }
+    catch (err) {
+        console.warn('[cards] Fonts could not be set up for every thread:', err instanceof Error ? err.message : 'unknown error');
+    }
+}
+if (process.env.NODE_ENV !== 'test')
+    installFonts();
 let registration = null;
 /** Registers every bundled font with the renderer. Safe to call repeatedly; the work happens once. */
 function ensureCardFonts() {

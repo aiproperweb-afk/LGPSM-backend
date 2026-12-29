@@ -55,7 +55,7 @@ const throttleUpdate = (inc: 'failedGuesses' | 'codesSent') => ({
 /** Takes one unit of an account's allowance atomically; false when it is used up. */
 async function spendResetAllowance(email: string, field: 'failedGuesses' | 'codesSent', max: number): Promise<boolean> {
   try {
-    await PasswordResetThrottle.findOneAndUpdate({ email, [field]: { $lt: max } }, throttleUpdate(field), { upsert: true, new: true });
+    await PasswordResetThrottle.findOneAndUpdate({ email, [field]: { $lt: max } }, throttleUpdate(field), { upsert: true, returnDocument: 'after' });
     return true;
   } catch (e: any) {
     if (e?.code === 11000) return false; // the record exists and is at its limit, so the conditional match inserted a duplicate
@@ -660,7 +660,7 @@ export const authService = {
         attempts: 0,
         lastSentAt: now,
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     void sendEmail(
@@ -693,7 +693,7 @@ export const authService = {
         attempts: { $lt: MAX_RESET_OTP_ATTEMPTS },
       },
       { $inc: { attempts: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!record) throw invalid;
     const throttled: any = await PasswordResetThrottle.findOne({ email: normalised }).select('failedGuesses').lean();

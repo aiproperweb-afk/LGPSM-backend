@@ -31,7 +31,7 @@ exports.userRepository = {
         return user.save();
     },
     async updateById(id, updateData) {
-        return User_1.User.findByIdAndUpdate(id, updateData, { new: true, runValidators: true });
+        return User_1.User.findByIdAndUpdate(id, updateData, { returnDocument: 'after', runValidators: true });
     },
     /** Marks one organizer sign-up verified (the account a code was sent for). Without an id (old codes) every unverified organizer on the email. */
     async verifyOrganizerEmail(email, userId) {

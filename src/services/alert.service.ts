@@ -63,7 +63,7 @@ export const alertService = {
 
   // In-app notification for one user (e.g. the organizer of an event)
   async notifyUser(userId: unknown, content: AlertContent) {
-    await safely(content.title, () => Notification.create(toDoc(userId, content)));
+    await safely(content.title, () => Notification.create(toDoc(userId, content) as any));
   },
 
   // Everyone who organizes events (an announcement such as a new template or category)
@@ -80,27 +80,28 @@ export const alertService = {
    * subject is still recent, it is updated ("12 guests checked in … in the last 27 minutes") rather than another one added.
    * Returns nothing; like every alert it never fails the action that caused it.
    */
-  async rollup(userIds: unknown[], opts: { type: string; entityType: string; entityId: unknown; windowMinutes: number; title: string; describe: (count: number, minutes: number) => string }) {
+  async rollup(userIds: unknown[], opts: { type: string; entityType: string; entityId: unknown; windowMinutes: number; title: string; /** how many happened since the last call */ by?: number; describe: (count: number, minutes: number) => string }) {
+    const by = opts.by ?? 1;
     await safely(opts.title, async () => {
       const since = new Date(Date.now() - opts.windowMinutes * 60_000);
       for (const userId of userIds) {
-        const existing = await Notification.findOne({ userId, type: opts.type, entityId: opts.entityId as any, createdAt: { $gte: since } }).sort({ createdAt: -1 });
+        const existing = await Notification.findOne({ userId: userId as any, type: opts.type, entityId: opts.entityId as any, createdAt: { $gte: since } }).sort({ createdAt: -1 });
         if (existing) {
-          const count = (existing.count ?? 1) + 1;
+          const count = (existing.count ?? 1) + by;
           const minutes = Math.max(1, Math.round((Date.now() - existing.createdAt.getTime()) / 60_000));
           existing.count = count;
           existing.message = opts.describe(count, minutes);
           existing.isRead = false;
           await existing.save();
         } else {
-          await Notification.create(toDoc(userId, { type: opts.type, title: opts.title, message: opts.describe(1, 1), entityType: opts.entityType, entityId: opts.entityId, count: 1 }));
+          await Notification.create(toDoc(userId, { type: opts.type, title: opts.title, message: opts.describe(by, 1), entityType: opts.entityType, entityId: opts.entityId, count: by }) as any);
         }
       }
     });
   },
 
   // Check-ins at the door: the event's organizer and the administrators see a running count while guests arrive
-  async guestCheckedIn(event: { _id: unknown; title: string; organizerId?: unknown }, staffName: string) {
+  async guestCheckedIn(event: { _id: unknown; title: string; organizerId?: unknown }, staffName: string, by = 1) {
     await safely('guest check-in', async () => {
       const prefs = await platformSettingsService.getPushPreferences();
       const admins = prefs.guestCheckIns ? (await User.find({ role: Role.ADMIN, isActive: true }).select('_id').lean()).map((a) => a._id) : [];
@@ -111,6 +112,7 @@ export const alertService = {
         entityType: 'Event',
         entityId: event._id,
         windowMinutes: 30,
+        by,
         title: 'Guests are checking in',
         describe: (count, minutes) => `${count} ${count === 1 ? 'guest has' : 'guests have'} checked in to "${event.title}" in ${minutesText(minutes)} (latest scanned by ${staffName}).`
       });

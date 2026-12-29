@@ -71,7 +71,7 @@ export const templateService = {
   /** An organizer changing their own AI template: only fields they may edit, only on a template they own. */
   async updateOwnTemplate(id: string, userId: string, updateData: Partial<ITemplate>): Promise<ITemplate> {
     if (!mongoose.Types.ObjectId.isValid(id)) throw new Error('TEMPLATE_NOT_FOUND');
-    const template = await Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, updateData, { new: true });
+    const template = await Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, updateData, { returnDocument: 'after' });
     if (!template) throw new Error('TEMPLATE_NOT_FOUND');
     return template;
   },
@@ -88,7 +88,7 @@ export const templateService = {
 
   async deleteOwnTemplate(id: string, userId: string): Promise<ITemplate> {
     if (!mongoose.Types.ObjectId.isValid(id)) throw new Error('TEMPLATE_NOT_FOUND');
-    const template = await Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, { isActive: false }, { new: true });
+    const template = await Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, { isActive: false }, { returnDocument: 'after' });
     if (!template) throw new Error('TEMPLATE_NOT_FOUND');
     return template;
   },

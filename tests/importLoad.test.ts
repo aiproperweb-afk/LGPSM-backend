@@ -70,6 +70,19 @@ describe('saving many guests together', () => {
     expect(await Invitee.countDocuments({ eventId: event._id, guestCount: 3, companyName: 'Acme', mobileKey: { $gt: '' } })).toBe(1100);
   });
 
+  it('saving many guests at once keeps the comparison phone number in step and still refuses invalid guests', async () => {
+    const event = await newEvent();
+    await Invitee.create(['a', 'b'].map((n, i) => ({ eventId: event._id, name: `Guest ${n}`, email: `${n}@key.test`, mobile: `987654321${i}`, sessionAccess: [] })));
+    const read = await Invitee.find({ eventId: event._id }).sort({ email: 1 });
+    read.forEach((g, i) => { g.mobile = `912345678${i}`; });
+    await saveGuests(read);
+    const after: any[] = await Invitee.find({ eventId: event._id }).select('+mobileKey').sort({ email: 1 }).lean();
+    expect(after.map((g) => g.mobileKey.slice(-10))).toEqual(['9123456780', '9123456781']);
+    const [one] = await Invitee.find({ eventId: event._id }).sort({ email: 1 });
+    one.name = '';
+    await expect(saveGuests([one])).rejects.toMatchObject({ name: 'ValidationError' });
+  });
+
   it('a guest who answered while the list was being read keeps the answer and still gets the update', async () => {
     const event = await newEvent();
     const sid = new mongoose.Types.ObjectId();

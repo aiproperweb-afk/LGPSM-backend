@@ -36,7 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.invitationService = exports.SKIPPED_IN_PROGRESS = exports.SKIPPED_PASS_REVOKED = exports.SKIPPED_EVENT_CANCELLED = exports.SKIPPED_ALREADY_INVITED = exports.SKIPPED_NO_CONTACT = void 0;
+exports.invitationService = exports.NOT_SENT_BY_ERROR = exports.SKIPPED_IN_PROGRESS = exports.SKIPPED_PASS_REVOKED = exports.SKIPPED_EVENT_CANCELLED = exports.SKIPPED_ALREADY_INVITED = exports.SKIPPED_NO_CONTACT = exports.SEND_PAUSED = void 0;
 exports.buildFormalInvitationEmailHTML = buildFormalInvitationEmailHTML;
 exports.assertEventCanIssue = assertEventCanIssue;
 exports.channelsForInvitee = channelsForInvitee;
@@ -62,6 +62,7 @@ const publicUrl_1 = require("../utils/publicUrl");
 const whatsapp_service_1 = require("./whatsapp.service");
 const invitationCard_service_1 = require("./invitationCard.service");
 const concurrency_1 = require("../utils/concurrency");
+const transactions_1 = require("../utils/transactions");
 const context_1 = require("./cardTemplates/context");
 const cardInfo_1 = require("../utils/cardInfo");
 const resolveImageBase64_1 = require("../utils/resolveImageBase64");
@@ -76,9 +77,10 @@ function buildFormalInvitationEmailHTML(params) {
     // The letter itself lives in services/email/invitationEmail.ts (one template for invitations and reminders)
     return (0, invitationEmail_1.buildInvitationEmail)({ ...params, qrCid: params.cid });
 }
-// Guests in one batch are prepared a few at a time: each one is mostly waiting on image rendering and the mail /
-// WhatsApp providers, so a small amount of overlap cuts a big batch's time without flooding either provider.
-const sendConcurrency = () => Math.min(Math.max(parseInt(process.env.INVITATION_SEND_CONCURRENCY || '3', 10) || 3, 1), 8);
+// Many guests of one send are on the way at once: each one is mostly waiting for the mail or WhatsApp service. Drawing their cards has a
+// limit of its own (utils/cardSlots.ts), and a service that asks to slow down is obeyed by all of them together (utils/providerCalls.ts).
+const sendConcurrency = () => Math.min(Math.max(parseInt(process.env.INVITATION_SEND_CONCURRENCY || '16', 10) || 16, 1), 32);
+exports.SEND_PAUSED = 'SEND_PAUSED';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 exports.SKIPPED_NO_CONTACT = 'No email address or WhatsApp number';
 exports.SKIPPED_ALREADY_INVITED = 'Already invited';
@@ -93,6 +95,51 @@ function assertEventCanIssue(event) {
     if (event.status === Event_1.EventStatus.COMPLETED || (window && (0, admissionWindow_1.admissionState)(window, new Date()) === 'CLOSED'))
         throw new Error('EVENT_ENDED');
 }
+/**
+ * Writes down what a delivery came to: the invitation, the guest's new pass and the pass's history are kept together or not at all, so there
+ * is never an invitation marked as sent whose pass the door does not know. The message is out by now, so a database that is away for a moment
+ * is asked again rather than given up on.
+ */
+async function recordDelivery(invitation, invitee, issue) {
+    const { credentialVersion, credentialId } = invitee;
+    for (let attempt = 1;; attempt++) {
+        try {
+            await (0, transactions_1.allOrNothing)(async (session) => {
+                // (this may run again: the history counts on from the pass before this one each time)
+                invitee.credentialVersion = credentialVersion;
+                invitee.credentialId = credentialId;
+                await invitation.save({ session });
+                await invitee.save({ session });
+                if (invitation.status !== Invitation_1.InvitationDeliveryStatus.SENT)
+                    return;
+                const history = credential_service_1.credentialService.recordIssuance({ ...issue, invitee, session });
+                // without transactions (a database that has none) the history is best effort, as the pass itself is already kept
+                await (session ? history : history.catch((e) => console.error('Credential history not recorded:', e?.message)));
+            });
+            return;
+        }
+        catch (e) {
+            if (attempt >= 4)
+                throw e;
+            console.error('Delivery not recorded, trying again:', e?.message);
+            await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        }
+    }
+}
+exports.NOT_SENT_BY_ERROR = 'It could not be sent this time. Please send it again.';
+/** One guest's trouble is that guest's outcome: it never stops the others */
+const alone = (guest, about, options) => async (item) => {
+    let result;
+    try {
+        result = await guest(item);
+    }
+    catch (e) {
+        console.error('Invitation not sent:', e?.message);
+        result = { ...about(item), status: 'FAILED', failureReason: exports.NOT_SENT_BY_ERROR };
+    }
+    options.onOutcome?.({ ...result, ...about(item) });
+    return result;
+};
 /**
  * The money side of a send, on every channel: it must be paid for already, unless an administrator chose Pay Later, which records the debt
  * and its deadline instead. (Which channels cost money depends on the event: services/billing.service.ts.)
@@ -140,10 +187,28 @@ async function organizerBrand(organizerId) {
 }
 // Rendered sample cards by event, oldest dropped first (see previewInvitationCard)
 const sampleCards = new Map();
+// The card behind a guest's link, for a short while: opening it over and over, or a hundred times at once, draws it once. A few MB at most.
+const GUEST_CARD_MS = 60_000;
+const GUEST_CARDS_KEPT = 30;
+const guestCards = new Map();
 exports.invitationService = {
     async publicInvitationCard(rawToken) {
+        // (who is asking, and whether their pass still stands, is looked up every time; only the drawing is kept)
         const { event, invitee, admissionToken } = await this.publicPass(rawToken);
-        return this.renderPassCard(event, invitee, admissionToken);
+        const key = [invitee._id, invitee.qrTokenHash, +new Date(invitee.updatedAt || 0), +new Date(event.updatedAt || 0)].join(':');
+        const now = Date.now();
+        for (const [k, c] of guestCards)
+            if (c.until <= now)
+                guestCards.delete(k);
+        let card = guestCards.get(key);
+        if (!card) {
+            card = { png: this.renderPassCard(event, invitee, admissionToken), until: now + GUEST_CARD_MS };
+            card.png.catch(() => guestCards.delete(key));
+            guestCards.set(key, card);
+            while (guestCards.size > GUEST_CARDS_KEPT)
+                guestCards.delete(guestCards.keys().next().value);
+        }
+        return card.png;
     },
     /**
      * The guest's entry QR on its own. Shown on the invitation page when the organizer chose not to print the QR on the card
@@ -272,8 +337,9 @@ exports.invitationService = {
             const purpose = purposeOfUse(channelsForInvitee(channel, i));
             return purpose ? [{ id: String(i._id), purpose }] : [];
         });
-        if (asks.length)
+        if (asks.length && !options.settled)
             await chargeFor(event, asks, organizerId, userRole, options.payLater);
+        await options.onReady?.(invitees.length);
         const deliverToInvitee = async (invitee) => {
             // A send that was already running when the event was cancelled stops here, before any token or provider call
             if (await eventIsCancelled(eventId)) {
@@ -319,6 +385,7 @@ exports.invitationService = {
             let cardBuffer;
             try {
                 cardBuffer = await invitationCard_service_1.invitationCardService.generateInvitationCardPNG({
+                    forLargeSend: true,
                     invitee: { id: invitee._id.toString(), ...(0, cardInfo_1.cardGuestLines)(invitee, event.cardInfo, event.cardDisplay) },
                     event: {
                         id: event._id.toString(),
@@ -352,100 +419,104 @@ exports.invitationService = {
                 console.error('Failed to generate high-resolution invitation card PNG:', err);
                 cardBuffer = qrBuffer;
             }
-            // 1. Process EMAIL if selected
-            if (shouldSendEmail && !(await eventIsCancelled(eventId))) {
-                try {
-                    if (!invitee.email)
-                        throw new Error('MISSING_EMAIL');
-                    const cid = `invitation-qr-${invitee._id}`;
-                    const cardCid = `invitation-card-${invitee._id}`;
-                    const htmlContent = buildFormalInvitationEmailHTML({
-                        eventTitle: event.title,
-                        inviteeName: invitee.name,
-                        eventDate,
-                        eventTime,
-                        venue,
-                        dietaryPreference: invitee.dietaryPreference,
-                        asksDietary: !!event.dietaryPreference?.enabled && Array.isArray(event.dietaryPreference?.options) && event.dietaryPreference.options.length > 0,
-                        invitationUrl,
-                        cid,
-                        cardCid,
-                        isReminder: false,
-                        organizerName: event.hostName?.trim() || brand.name,
-                        startIso: event.schedule?.start,
-                        endIso: event.schedule?.end,
-                        locationSub,
-                        isVirtual: event.format === 'VIRTUAL',
-                        description: event.description,
-                        contactNumber: event.contactNumber,
-                        rsvpBy: event.rsvp?.enabled ? event.rsvp?.acceptanceLastDate : undefined,
-                        showQr: (0, context_1.cardCarriesQr)(event, cardContext),
-                        sessions: assignedSessions,
-                    });
-                    // for a mail service used over HTTPS (it cannot embed images): where this guest's card and QR are served, behind their own link token
-                    const hostedImage = (what) => ((0, publicUrl_1.publicApiUrl)() ? `${(0, publicUrl_1.publicApiUrl)()}/api/v1/public/invitations/${invitationToken.raw}/${what}` : undefined);
-                    const attachments = [
-                        {
-                            filename: 'invitation-card.png',
-                            content: cardBuffer,
-                            cid: cardCid,
-                            contentType: 'image/png',
-                            url: hostedImage('card'),
-                            essential: true
-                        },
-                        // the QR goes in only when the email shows it on its own, i.e. there is no card image to carry it (an unused inline image
-                        // would appear as a loose attachment in Gmail)
-                        ...((0, context_1.cardCarriesQr)(event, cardContext) && !cardBuffer?.length ? [{
-                                filename: 'invitation-qr.png',
-                                content: qrBuffer,
-                                cid,
+            // each channel goes its own way at the same time: one that is slow or down neither delays nor stops the other
+            const byEmail = async () => {
+                if (shouldSendEmail && !(await eventIsCancelled(eventId))) {
+                    try {
+                        if (!invitee.email)
+                            throw new Error('MISSING_EMAIL');
+                        const cid = `invitation-qr-${invitee._id}`;
+                        const cardCid = `invitation-card-${invitee._id}`;
+                        const htmlContent = buildFormalInvitationEmailHTML({
+                            eventTitle: event.title,
+                            inviteeName: invitee.name,
+                            eventDate,
+                            eventTime,
+                            venue,
+                            dietaryPreference: invitee.dietaryPreference,
+                            asksDietary: !!event.dietaryPreference?.enabled && Array.isArray(event.dietaryPreference?.options) && event.dietaryPreference.options.length > 0,
+                            invitationUrl,
+                            cid,
+                            cardCid,
+                            isReminder: false,
+                            organizerName: event.hostName?.trim() || brand.name,
+                            startIso: event.schedule?.start,
+                            endIso: event.schedule?.end,
+                            locationSub,
+                            isVirtual: event.format === 'VIRTUAL',
+                            description: event.description,
+                            contactNumber: event.contactNumber,
+                            rsvpBy: event.rsvp?.enabled ? event.rsvp?.acceptanceLastDate : undefined,
+                            showQr: (0, context_1.cardCarriesQr)(event, cardContext),
+                            sessions: assignedSessions,
+                        });
+                        // for a mail service used over HTTPS (it cannot embed images): where this guest's card and QR are served, behind their own link token
+                        const hostedImage = (what) => ((0, publicUrl_1.publicApiUrl)() ? `${(0, publicUrl_1.publicApiUrl)()}/api/v1/public/invitations/${invitationToken.raw}/${what}` : undefined);
+                        const attachments = [
+                            {
+                                filename: 'invitation-card.png',
+                                content: cardBuffer,
+                                cid: cardCid,
                                 contentType: 'image/png',
-                                url: hostedImage('qr'),
+                                url: hostedImage('card'),
                                 essential: true
-                            }] : []),
-                        // the details icons
-                        ...(await (0, emailImages_1.inlineImagesFor)(htmlContent))
-                    ];
-                    await (0, email_provider_1.sendEmail)(invitee.email, (0, invitationEmail_1.invitationEmailSubject)(event.title), htmlContent, attachments);
-                    emailSuccess = true;
-                    invitation.emailStatus = Invitation_1.InvitationDeliveryStatus.SENT;
-                    invitation.emailFailureReason = undefined;
+                            },
+                            // the QR goes in only when the email shows it on its own, i.e. there is no card image to carry it (an unused inline image
+                            // would appear as a loose attachment in Gmail)
+                            ...((0, context_1.cardCarriesQr)(event, cardContext) && !cardBuffer?.length ? [{
+                                    filename: 'invitation-qr.png',
+                                    content: qrBuffer,
+                                    cid,
+                                    contentType: 'image/png',
+                                    url: hostedImage('qr'),
+                                    essential: true
+                                }] : []),
+                            // the details icons
+                            ...(await (0, emailImages_1.inlineImagesFor)(htmlContent))
+                        ];
+                        await (0, email_provider_1.sendEmail)(invitee.email, (0, invitationEmail_1.invitationEmailSubject)(event.title), htmlContent, attachments, { patient: true });
+                        emailSuccess = true;
+                        invitation.emailStatus = Invitation_1.InvitationDeliveryStatus.SENT;
+                        invitation.emailFailureReason = undefined;
+                    }
+                    catch (err) {
+                        emailSuccess = false;
+                        console.warn(`[email] ${err.message}`);
+                        emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : (0, friendlyError_1.friendlyError)(err.message, undefined, 'Email delivery failed');
+                        invitation.emailStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
+                        invitation.emailFailureReason = emailErrReason;
+                    }
                 }
-                catch (err) {
-                    emailSuccess = false;
-                    console.warn(`[email] ${err.message}`);
-                    emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : (0, friendlyError_1.friendlyError)(err.message, undefined, 'Email delivery failed');
-                    invitation.emailStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
-                    invitation.emailFailureReason = emailErrReason;
+            };
+            const byWhatsApp = async () => {
+                if (shouldSendWhatsApp && !(await eventIsCancelled(eventId))) {
+                    try {
+                        if (!invitee.mobile)
+                            throw new Error('MISSING_MOBILE');
+                        // Pass the high-resolution personalized invitation card PNG buffer to Meta WhatsApp API
+                        const { messageId } = await whatsapp_service_1.whatsappService.sendInvitationWhatsApp({
+                            recipientPhone: invitee.mobile,
+                            qrBuffer: cardBuffer,
+                            inviteeName: invitee.name,
+                            eventTitle: event.title,
+                            eventDate,
+                            eventTime,
+                            venue
+                        });
+                        whatsappSuccess = true;
+                        invitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.SENT;
+                        invitation.whatsappMessageId = messageId;
+                        invitation.whatsappFailureReason = undefined;
+                    }
+                    catch (err) {
+                        whatsappSuccess = false;
+                        whatsappErrReason = (0, whatsapp_service_1.describeWhatsAppError)(err.message);
+                        invitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
+                        invitation.whatsappFailureReason = whatsappErrReason;
+                    }
                 }
-            }
-            // 2. Process WHATSAPP if selected
-            if (shouldSendWhatsApp && !(await eventIsCancelled(eventId))) {
-                try {
-                    if (!invitee.mobile)
-                        throw new Error('MISSING_MOBILE');
-                    // Pass the high-resolution personalized invitation card PNG buffer to Meta WhatsApp API
-                    const { messageId } = await whatsapp_service_1.whatsappService.sendInvitationWhatsApp({
-                        recipientPhone: invitee.mobile,
-                        qrBuffer: cardBuffer,
-                        inviteeName: invitee.name,
-                        eventTitle: event.title,
-                        eventDate,
-                        eventTime,
-                        venue
-                    });
-                    whatsappSuccess = true;
-                    invitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.SENT;
-                    invitation.whatsappMessageId = messageId;
-                    invitation.whatsappFailureReason = undefined;
-                }
-                catch (err) {
-                    whatsappSuccess = false;
-                    whatsappErrReason = (0, whatsapp_service_1.describeWhatsAppError)(err.message);
-                    invitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
-                    invitation.whatsappFailureReason = whatsappErrReason;
-                }
-            }
+            };
+            await Promise.all([byEmail(), byWhatsApp()]);
             const anySuccess = (shouldSendEmail && emailSuccess) || (shouldSendWhatsApp && whatsappSuccess);
             if (anySuccess) {
                 invitation.status = Invitation_1.InvitationDeliveryStatus.SENT;
@@ -480,11 +551,7 @@ exports.invitationService = {
                     invitee.invitationStatus = Invitee_1.InvitationStatus.FAILED;
                 }
             }
-            await invitation.save();
-            await invitee.save();
-            if (invitation.status === Invitation_1.InvitationDeliveryStatus.SENT) {
-                await credential_service_1.credentialService.recordIssuance({ invitee, tokenHash, source: 'SEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: event.organizerId }).catch((e) => console.error('Credential history not recorded:', e?.message));
-            }
+            await recordDelivery(invitation, invitee, { tokenHash, source: 'SEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: event.organizerId });
             if (invitation.status === Invitation_1.InvitationDeliveryStatus.SENT && (await eventIsCancelled(eventId))) {
                 await cancellationNotice_service_1.cancellationNoticeService.enqueueLateInvitee(eventId, invitee._id).catch((e) => console.error('Late cancellation notice failed:', e?.message));
             }
@@ -503,13 +570,13 @@ exports.invitationService = {
                 whatsappWebUrl,
             };
         };
-        const outcomes = await (0, concurrency_1.mapLimit)(invitees, sendConcurrency(), async (invitee) => {
+        const outcomes = await (0, concurrency_1.mapLimit)(invitees, sendConcurrency(), alone(async (invitee) => {
             const skipped = (failureReason) => ({ inviteeId: invitee._id, inviteeName: invitee.name, inviteeMobile: invitee.mobile, status: 'SKIPPED', failureReason });
             if (alreadySent.has(String(invitee._id)) || invitee.invitationStatus === Invitee_1.InvitationStatus.SENT)
                 return skipped(exports.SKIPPED_ALREADY_INVITED);
             // A double click or two tabs sending the same guest: the claim is on the guest's record, so it holds across backend instances
             if (!(await (0, inviteeClaim_1.claimInviteeForIssue)(invitee._id)))
-                return skipped(exports.SKIPPED_ALREADY_INVITED);
+                return skipped(options.settled ? exports.SKIPPED_IN_PROGRESS : exports.SKIPPED_ALREADY_INVITED);
             try {
                 // What was read before the claim may be out of date: another request may have finished delivering in between
                 const current = await Invitee_1.Invitee.findById(invitee._id).select('+qrTokenCipher +invitationTokenCipher');
@@ -522,8 +589,10 @@ exports.invitationService = {
             finally {
                 await (0, inviteeClaim_1.releaseInviteeClaim)(invitee._id).catch((e) => console.error('Delivery claim release failed:', e?.message));
             }
-        });
-        results.push(...outcomes);
+        }, (invitee) => ({ inviteeId: invitee._id, inviteeName: invitee.name, inviteeMobile: invitee.mobile }), options), options.paused);
+        if (options.paused?.())
+            throw new Error(exports.SEND_PAUSED);
+        results.push(...(options.before ?? []), ...outcomes);
         const failedCount = results.filter((r) => r.status === 'FAILED').length;
         if (failedCount > 0) {
             const content = {
@@ -606,10 +675,11 @@ exports.invitationService = {
             const purpose = purposeOfUse(channelsForInvitee((channelOverride || i.channel), i.inviteeId));
             return purpose ? [{ id: String(i.inviteeId._id), purpose }] : [];
         });
-        if (asks.length)
+        if (asks.length && !options.settled)
             await chargeFor(event, asks, organizerId, userRole, options.payLater);
+        await options.onReady?.(invitations.length);
         const results = [];
-        const outcomes = await (0, concurrency_1.mapLimit)(invitations, sendConcurrency(), async (invitation) => {
+        const outcomes = await (0, concurrency_1.mapLimit)(invitations, sendConcurrency(), alone(async (invitation) => {
             const invitee = invitation.inviteeId;
             const skippedAsInvited = () => ({ invitationId: invitation._id, inviteeId: invitee._id, inviteeName: invitee.name, status: 'SKIPPED', failureReason: exports.SKIPPED_ALREADY_INVITED });
             if (alreadyInvited(invitee))
@@ -667,6 +737,7 @@ exports.invitationService = {
                 let cardBuffer;
                 try {
                     cardBuffer = await invitationCard_service_1.invitationCardService.generateInvitationCardPNG({
+                        forLargeSend: true,
                         invitee: { id: invitee._id.toString(), ...(0, cardInfo_1.cardGuestLines)(invitee, event.cardInfo, event.cardDisplay) },
                         event: {
                             id: event._id.toString(),
@@ -700,97 +771,103 @@ exports.invitationService = {
                     console.error('Failed to generate high-resolution invitation card PNG for resend:', err);
                     cardBuffer = qrBuffer;
                 }
-                if (shouldSendEmail && !(await eventIsCancelled(eventId))) {
-                    try {
-                        if (!invitee.email)
-                            throw new Error('MISSING_EMAIL');
-                        const cid = `invitation-qr-${invitee._id}`;
-                        const cardCid = `invitation-card-${invitee._id}`;
-                        const htmlContent = buildFormalInvitationEmailHTML({
-                            eventTitle: event.title,
-                            inviteeName: invitee.name,
-                            eventDate,
-                            eventTime,
-                            venue,
-                            dietaryPreference: invitee.dietaryPreference,
-                            asksDietary: !!event.dietaryPreference?.enabled && Array.isArray(event.dietaryPreference?.options) && event.dietaryPreference.options.length > 0,
-                            invitationUrl,
-                            cid,
-                            cardCid,
-                            isReminder: true,
-                            organizerName: event.hostName?.trim() || brand.name,
-                            startIso: event.schedule?.start,
-                            endIso: event.schedule?.end,
-                            locationSub,
-                            isVirtual: event.format === 'VIRTUAL',
-                            description: event.description,
-                            contactNumber: event.contactNumber,
-                            rsvpBy: event.rsvp?.enabled ? event.rsvp?.acceptanceLastDate : undefined,
-                            showQr: (0, context_1.cardCarriesQr)(event, cardContext),
-                            sessions: assignedSessions,
-                        });
-                        // for a mail service used over HTTPS (it cannot embed images): where this guest's card and QR are served, behind their own link token
-                        const hostedImage = (what) => ((0, publicUrl_1.publicApiUrl)() ? `${(0, publicUrl_1.publicApiUrl)()}/api/v1/public/invitations/${invitationToken.raw}/${what}` : undefined);
-                        const attachments = [
-                            {
-                                filename: 'invitation-card.png',
-                                content: cardBuffer,
-                                cid: cardCid,
-                                contentType: 'image/png',
-                                url: hostedImage('card'),
-                                essential: true
-                            },
-                            // the QR goes in only when the email shows it on its own, i.e. there is no card image to carry it (an unused inline image
-                            // would appear as a loose attachment in Gmail)
-                            ...((0, context_1.cardCarriesQr)(event, cardContext) && !cardBuffer?.length ? [{
-                                    filename: 'invitation-qr.png',
-                                    content: qrBuffer,
-                                    cid,
+                // each channel goes its own way at the same time: one that is slow or down neither delays nor stops the other
+                const byEmail = async () => {
+                    if (shouldSendEmail && !(await eventIsCancelled(eventId))) {
+                        try {
+                            if (!invitee.email)
+                                throw new Error('MISSING_EMAIL');
+                            const cid = `invitation-qr-${invitee._id}`;
+                            const cardCid = `invitation-card-${invitee._id}`;
+                            const htmlContent = buildFormalInvitationEmailHTML({
+                                eventTitle: event.title,
+                                inviteeName: invitee.name,
+                                eventDate,
+                                eventTime,
+                                venue,
+                                dietaryPreference: invitee.dietaryPreference,
+                                asksDietary: !!event.dietaryPreference?.enabled && Array.isArray(event.dietaryPreference?.options) && event.dietaryPreference.options.length > 0,
+                                invitationUrl,
+                                cid,
+                                cardCid,
+                                isReminder: true,
+                                organizerName: event.hostName?.trim() || brand.name,
+                                startIso: event.schedule?.start,
+                                endIso: event.schedule?.end,
+                                locationSub,
+                                isVirtual: event.format === 'VIRTUAL',
+                                description: event.description,
+                                contactNumber: event.contactNumber,
+                                rsvpBy: event.rsvp?.enabled ? event.rsvp?.acceptanceLastDate : undefined,
+                                showQr: (0, context_1.cardCarriesQr)(event, cardContext),
+                                sessions: assignedSessions,
+                            });
+                            // for a mail service used over HTTPS (it cannot embed images): where this guest's card and QR are served, behind their own link token
+                            const hostedImage = (what) => ((0, publicUrl_1.publicApiUrl)() ? `${(0, publicUrl_1.publicApiUrl)()}/api/v1/public/invitations/${invitationToken.raw}/${what}` : undefined);
+                            const attachments = [
+                                {
+                                    filename: 'invitation-card.png',
+                                    content: cardBuffer,
+                                    cid: cardCid,
                                     contentType: 'image/png',
-                                    url: hostedImage('qr'),
+                                    url: hostedImage('card'),
                                     essential: true
-                                }] : []),
-                            // the details icons
-                            ...(await (0, emailImages_1.inlineImagesFor)(htmlContent))
-                        ];
-                        await (0, email_provider_1.sendEmail)(invitee.email, (0, invitationEmail_1.invitationEmailSubject)(event.title, true), htmlContent, attachments);
-                        emailSuccess = true;
-                        resendInvitation.emailStatus = Invitation_1.InvitationDeliveryStatus.SENT;
-                        resendInvitation.emailFailureReason = undefined;
+                                },
+                                // the QR goes in only when the email shows it on its own, i.e. there is no card image to carry it (an unused inline image
+                                // would appear as a loose attachment in Gmail)
+                                ...((0, context_1.cardCarriesQr)(event, cardContext) && !cardBuffer?.length ? [{
+                                        filename: 'invitation-qr.png',
+                                        content: qrBuffer,
+                                        cid,
+                                        contentType: 'image/png',
+                                        url: hostedImage('qr'),
+                                        essential: true
+                                    }] : []),
+                                // the details icons
+                                ...(await (0, emailImages_1.inlineImagesFor)(htmlContent))
+                            ];
+                            await (0, email_provider_1.sendEmail)(invitee.email, (0, invitationEmail_1.invitationEmailSubject)(event.title, true), htmlContent, attachments, { patient: true });
+                            emailSuccess = true;
+                            resendInvitation.emailStatus = Invitation_1.InvitationDeliveryStatus.SENT;
+                            resendInvitation.emailFailureReason = undefined;
+                        }
+                        catch (err) {
+                            emailSuccess = false;
+                            console.warn(`[email] ${err.message}`);
+                            emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : (0, friendlyError_1.friendlyError)(err.message, undefined, 'Email delivery failed');
+                            resendInvitation.emailStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
+                            resendInvitation.emailFailureReason = emailErrReason;
+                        }
                     }
-                    catch (err) {
-                        emailSuccess = false;
-                        console.warn(`[email] ${err.message}`);
-                        emailErrReason = err.message === 'PROVIDER_NOT_CONFIGURED' ? 'Email is not available right now' : (0, friendlyError_1.friendlyError)(err.message, undefined, 'Email delivery failed');
-                        resendInvitation.emailStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
-                        resendInvitation.emailFailureReason = emailErrReason;
+                };
+                const byWhatsApp = async () => {
+                    if (shouldSendWhatsApp && !(await eventIsCancelled(eventId))) {
+                        try {
+                            if (!invitee.mobile)
+                                throw new Error('MISSING_MOBILE');
+                            const { messageId } = await whatsapp_service_1.whatsappService.sendInvitationWhatsApp({
+                                recipientPhone: invitee.mobile,
+                                qrBuffer: cardBuffer,
+                                inviteeName: invitee.name,
+                                eventTitle: event.title,
+                                eventDate,
+                                eventTime,
+                                venue
+                            });
+                            whatsappSuccess = true;
+                            resendInvitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.SENT;
+                            resendInvitation.whatsappMessageId = messageId;
+                            resendInvitation.whatsappFailureReason = undefined;
+                        }
+                        catch (err) {
+                            whatsappSuccess = false;
+                            whatsappErrReason = (0, whatsapp_service_1.describeWhatsAppError)(err.message);
+                            resendInvitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
+                            resendInvitation.whatsappFailureReason = whatsappErrReason;
+                        }
                     }
-                }
-                if (shouldSendWhatsApp && !(await eventIsCancelled(eventId))) {
-                    try {
-                        if (!invitee.mobile)
-                            throw new Error('MISSING_MOBILE');
-                        const { messageId } = await whatsapp_service_1.whatsappService.sendInvitationWhatsApp({
-                            recipientPhone: invitee.mobile,
-                            qrBuffer: cardBuffer,
-                            inviteeName: invitee.name,
-                            eventTitle: event.title,
-                            eventDate,
-                            eventTime,
-                            venue
-                        });
-                        whatsappSuccess = true;
-                        resendInvitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.SENT;
-                        resendInvitation.whatsappMessageId = messageId;
-                        resendInvitation.whatsappFailureReason = undefined;
-                    }
-                    catch (err) {
-                        whatsappSuccess = false;
-                        whatsappErrReason = (0, whatsapp_service_1.describeWhatsAppError)(err.message);
-                        resendInvitation.whatsappStatus = Invitation_1.InvitationDeliveryStatus.FAILED;
-                        resendInvitation.whatsappFailureReason = whatsappErrReason;
-                    }
-                }
+                };
+                await Promise.all([byEmail(), byWhatsApp()]);
                 const anySuccess = (shouldSendEmail && emailSuccess) || (shouldSendWhatsApp && whatsappSuccess);
                 if (anySuccess) {
                     resendInvitation.status = Invitation_1.InvitationDeliveryStatus.SENT;
@@ -813,11 +890,7 @@ exports.invitationService = {
                         failures.push(`WhatsApp: ${whatsappErrReason}`);
                     resendInvitation.failureReason = failures.join(' | ') || 'Delivery failed';
                 }
-                await resendInvitation.save();
-                await invitee.save();
-                if (resendInvitation.status === Invitation_1.InvitationDeliveryStatus.SENT) {
-                    await credential_service_1.credentialService.recordIssuance({ invitee, tokenHash, source: 'RESEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: event.organizerId }).catch((e) => console.error('Credential history not recorded:', e?.message));
-                }
+                await recordDelivery(resendInvitation, invitee, { tokenHash, source: 'RESEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: event.organizerId });
                 if (resendInvitation.status === Invitation_1.InvitationDeliveryStatus.SENT && (await eventIsCancelled(eventId))) {
                     await cancellationNotice_service_1.cancellationNoticeService.enqueueLateInvitee(eventId, invitee._id).catch((e) => console.error('Late cancellation notice failed:', e?.message));
                 }
@@ -841,8 +914,10 @@ exports.invitationService = {
                 if (invitee)
                     await (0, inviteeClaim_1.releaseInviteeClaim)(invitee._id).catch((e) => console.error('Delivery claim release failed:', e?.message));
             }
-        });
-        results.push(...outcomes);
+        }, (invitation) => ({ invitationId: invitation._id, inviteeId: invitation.inviteeId?._id, inviteeName: invitation.inviteeId?.name }), options), options.paused);
+        if (options.paused?.())
+            throw new Error(exports.SEND_PAUSED);
+        results.push(...(options.before ?? []), ...outcomes);
         const failedCount = results.filter((r) => r.status === 'FAILED').length;
         if (failedCount > 0) {
             const content = {

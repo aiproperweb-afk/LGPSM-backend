@@ -447,14 +447,14 @@ export const inviteeService = {
             ...(passOut ? { credentialRevokedAt: now, credentialRevocation: { category: 'ACCESS_WITHDRAWN', note: 'Removed from the guest list', by: actor, at: now } } : {})
           }
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!removed) throw new Error('DELETE_FAILED');
       if (passOut) {
         await CredentialEvent.create({
           eventId: invitee.eventId, inviteeId: invitee._id, organizerId: event?.organizerId || actor, type: 'REVOKED', version: (invitee as any).credentialVersion || 1,
           source: 'REVOKE', credentialId: (invitee as any).credentialId, reasonCategory: 'ACCESS_WITHDRAWN', note: 'Removed from the guest list', actorId: actor, actorRole, tokenHash: (invitee as any).qrTokenHash
-        });
+        } as any);
       }
       await auditLogService.record({
         actorId: organizerId, actorRole, eventId: String(invitee.eventId), organizerId: event?.organizerId, entityType: 'Invitee', entityId: String(invitee._id),

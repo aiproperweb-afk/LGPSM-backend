@@ -81,10 +81,10 @@ export const templateRepository = {
   },
 
   async update(id: string, updateData: Partial<ITemplate>): Promise<ITemplate | null> {
-    return await Template.findByIdAndUpdate(id, updateData, { new: true });
+    return await Template.findByIdAndUpdate(id, updateData, { returnDocument: 'after' });
   },
 
   async delete(id: string): Promise<ITemplate | null> {
-    return await Template.findByIdAndUpdate(id, { isActive: false }, { new: true });
+    return await Template.findByIdAndUpdate(id, { isActive: false }, { returnDocument: 'after' });
   }
 };

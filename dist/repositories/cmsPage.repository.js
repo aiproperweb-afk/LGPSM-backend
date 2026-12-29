@@ -25,7 +25,7 @@ exports.cmsPageRepository = {
             .lean();
     },
     async saveDraft(id, expectedVersion, data, actorId) {
-        return Page_1.Page.findOneAndUpdate({ _id: id, editVersion: expectedVersion }, { $set: { draftData: data, status: Page_1.PageStatus.DRAFT, updatedBy: actorId }, $inc: { editVersion: 1 } }, { new: true, runValidators: true });
+        return Page_1.Page.findOneAndUpdate({ _id: id, editVersion: expectedVersion }, { $set: { draftData: data, status: Page_1.PageStatus.DRAFT, updatedBy: actorId }, $inc: { editVersion: 1 } }, { returnDocument: 'after', runValidators: true });
     },
     async publish(id, expectedVersion, data, actorId, publishedAt) {
         return Page_1.Page.findOneAndUpdate({ _id: id, editVersion: expectedVersion }, {
@@ -38,10 +38,10 @@ exports.cmsPageRepository = {
                 publishedAt
             },
             $inc: { version: 1, editVersion: 1 }
-        }, { new: true, runValidators: true });
+        }, { returnDocument: 'after', runValidators: true });
     },
     async discardDraft(id, expectedVersion, actorId, publishedData) {
-        return Page_1.Page.findOneAndUpdate({ _id: id, editVersion: expectedVersion, publishedData: { $exists: true, $ne: null } }, { $set: { draftData: publishedData, status: Page_1.PageStatus.PUBLISHED, updatedBy: actorId }, $inc: { editVersion: 1 } }, { new: true, runValidators: true });
+        return Page_1.Page.findOneAndUpdate({ _id: id, editVersion: expectedVersion, publishedData: { $exists: true, $ne: null } }, { $set: { draftData: publishedData, status: Page_1.PageStatus.PUBLISHED, updatedBy: actorId }, $inc: { editVersion: 1 } }, { returnDocument: 'after', runValidators: true });
     },
     async seedOnInsert(page) {
         const now = new Date();

@@ -51,6 +51,7 @@ const template_service_1 = require("./template.service");
 const Session_1 = require("../models/Session");
 const Invitee_1 = require("../models/Invitee");
 const Invitation_1 = require("../models/Invitation");
+const InvitationJob_1 = require("../models/InvitationJob");
 const CheckIn_1 = require("../models/CheckIn");
 const SystemUserAssignment_1 = require("../models/SystemUserAssignment");
 const User_1 = require("../models/User");
@@ -465,7 +466,7 @@ class EventService {
         const admissionError = (0, admissionWindow_1.validateAdmissionInput)(event.schedule, next);
         if (admissionError)
             throw { statusCode: 400, message: admissionError };
-        const updated = await Event_1.Event.findOneAndUpdate({ _id: event._id, status: Event_1.EventStatus.PUBLISHED }, { $set: { admission: { opensAt: next.opensAt ? new Date(next.opensAt) : null, closesAt: next.closesAt ? new Date(next.closesAt) : null } } }, { new: true });
+        const updated = await Event_1.Event.findOneAndUpdate({ _id: event._id, status: Event_1.EventStatus.PUBLISHED }, { $set: { admission: { opensAt: next.opensAt ? new Date(next.opensAt) : null, closesAt: next.closesAt ? new Date(next.closesAt) : null } } }, { returnDocument: 'after' });
         if (!updated)
             throw new Error('EVENT_CLOSED');
         return updated;
@@ -501,7 +502,7 @@ class EventService {
                         cancelledByRole: actor.role,
                         ...(cleanReason ? { cancellationReason: cleanReason } : {}),
                         finalAdmissionSeq: { $ifNull: ['$admissionSeq', 0] }
-                    } }], { new: true, updatePipeline: true, timestamps: false });
+                    } }], { returnDocument: 'after', updatePipeline: true, timestamps: false });
             if (cancelled)
                 event = cancelled;
             else {
@@ -566,7 +567,7 @@ class EventService {
         // Conditional update so two concurrent closes (or a close racing a cancel) cannot both win
         // One atomic update that also freezes the admission counter: every admission writes the same document inside its
         // own transaction, so a check-in and this close are strictly ordered (see checkIn.service `commitAdmission`).
-        const closed = await Event_1.Event.findOneAndUpdate({ _id: event._id, status: Event_1.EventStatus.PUBLISHED }, [{ $set: { status: Event_1.EventStatus.COMPLETED, closedAt: new Date(), closedBy: new mongoose_1.default.Types.ObjectId(actor.userId), finalAdmissionSeq: { $ifNull: ['$admissionSeq', 0] } } }], { new: true, updatePipeline: true, timestamps: false });
+        const closed = await Event_1.Event.findOneAndUpdate({ _id: event._id, status: Event_1.EventStatus.PUBLISHED }, [{ $set: { status: Event_1.EventStatus.COMPLETED, closedAt: new Date(), closedBy: new mongoose_1.default.Types.ObjectId(actor.userId), finalAdmissionSeq: { $ifNull: ['$admissionSeq', 0] } } }], { returnDocument: 'after', updatePipeline: true, timestamps: false });
         if (!closed)
             throw new Error('INVALID_TRANSITION');
         return closed;
@@ -676,6 +677,7 @@ async function purgeOperationalData(eventId) {
     ]);
     // Everything else that names the event's guests or their passes goes with them
     await Promise.all([
+        InvitationJob_1.InvitationJob.deleteMany({ eventId: eventObjId }),
         CredentialEvent_1.CredentialEvent.deleteMany({ eventId: eventObjId }),
         CardNumber_1.CardNumber.deleteMany({ eventId: eventObjId }),
         PassNotice_1.PassNotice.deleteMany({ eventId: eventObjId }),

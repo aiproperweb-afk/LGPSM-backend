@@ -78,7 +78,7 @@ export class EventRepository {
     return await Event.findOneAndUpdate(
       { _id: eventId, organizerId, ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}) },
       { $set: updateData },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).exec();
   }
 
@@ -86,7 +86,7 @@ export class EventRepository {
     return await Event.findOneAndUpdate(
       { _id: eventId, organizerId },
       { $set: { status: EventStatus.CANCELLED } },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
   }
 }

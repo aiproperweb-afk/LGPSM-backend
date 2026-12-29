@@ -54,10 +54,10 @@ class EventRepository {
     }
     /** `expectedUpdatedAt`: only apply the change if nobody has saved the event since the editor opened it (decided by the database, in the same operation). */
     async updateByIdAndOrganizer(eventId, organizerId, updateData, expectedUpdatedAt) {
-        return await Event_1.Event.findOneAndUpdate({ _id: eventId, organizerId, ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}) }, { $set: updateData }, { new: true, runValidators: true }).exec();
+        return await Event_1.Event.findOneAndUpdate({ _id: eventId, organizerId, ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}) }, { $set: updateData }, { returnDocument: 'after', runValidators: true }).exec();
     }
     async softDeleteByIdAndOrganizer(eventId, organizerId) {
-        return await Event_1.Event.findOneAndUpdate({ _id: eventId, organizerId }, { $set: { status: Event_1.EventStatus.CANCELLED } }, { new: true }).exec();
+        return await Event_1.Event.findOneAndUpdate({ _id: eventId, organizerId }, { $set: { status: Event_1.EventStatus.CANCELLED } }, { returnDocument: 'after' }).exec();
     }
 }
 exports.EventRepository = EventRepository;

@@ -187,7 +187,7 @@ export async function shareAdminUpload(templateId: string): Promise<boolean> {
   if (!mongoose.isValidObjectId(templateId)) return false;
   const t: any = await Template.findOne({ _id: templateId, 'templateData.uploaded': true, isActive: { $ne: false } }).select('ownerId isSystemTemplate templateData designSpec').lean();
   if (!t || t.isSystemTemplate || t.templateData?.dynamicDetails || !t.ownerId || !t.designSpec?.canvas) return false;
-  if (!(await User.exists({ _id: t.ownerId, role: 'ADMIN' }))) return false;
+  if (!(await User.exists({ _id: t.ownerId as any, role: 'ADMIN' as any }))) return false;
   await rebuildUploadedLayout(templateId, { makeShared: true });
   return true;
 }
@@ -247,7 +247,7 @@ async function saveZones(t: OwnUpload, zones: TextZone[], mode: 'AUTO' | 'MANUAL
   const dynamic = t.templateData?.dynamicDetails === true;
   const light = await isLightAtBottom(t.previewImageKey as string, W, H);
   const next = dynamic ? buildDynamicUploadedSpec(t.previewImageKey as string, W, H, light, zones) : buildUploadedSpec(t.previewImageKey as string, W, H, zones, light);
-  const updated = await Template.findByIdAndUpdate(t._id, { designSpec: next, 'templateData.layoutVersion': 2, ...(dynamic ? { 'templateData.textAreas': mode, ...withTitleLimit(next) } : {}) }, { new: true });
+  const updated = await Template.findByIdAndUpdate(t._id, { designSpec: next, 'templateData.layoutVersion': 2, ...(dynamic ? { 'templateData.textAreas': mode, ...withTitleLimit(next) } : {}) }, { returnDocument: 'after' });
   return { updated };
 }
 

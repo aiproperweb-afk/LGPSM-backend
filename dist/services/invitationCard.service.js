@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.invitationCardService = void 0;
 const fs_1 = __importDefault(require("fs"));
 const sharp_1 = __importDefault(require("sharp"));
+const cardSlots_1 = require("../utils/cardSlots");
 const qrcode_1 = __importDefault(require("qrcode"));
 const assetPath_1 = require("../utils/assetPath");
 const renderer_1 = require("./cardTemplates/renderer");
@@ -441,7 +442,14 @@ exports.invitationCardService = {
     async generateInvitationCardSVG(data) {
         return buildClassicSVG(data);
     },
-    async generateInvitationCardPNG(data) {
+    /** Draws one card nobody sees, so that the fonts and the usual design are ready */
+    async warmUp() {
+        await this.generateInvitationCardPNG({ invitee: { name: 'Guest' }, event: { title: 'Event', venue: 'Venue', startIso: new Date() }, sessions: [], cardDesign: 'MASTER', forLargeSend: true });
+    },
+    generateInvitationCardPNG(data) {
+        return (0, cardSlots_1.drawCard)(() => this.drawInvitationCard(data), data.forLargeSend);
+    },
+    async drawInvitationCard(data) {
         if (data.cardDesign === 'MASTER' && !data.designSpec)
             return (0, masterCard_1.renderMasterCard)(await columnCardInput(data));
         if (data.cardDesign === rotaryCard_1.ROTARY_DESIGN && !data.designSpec) {

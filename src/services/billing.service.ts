@@ -465,7 +465,7 @@ export const billingService = {
     const event: any = await Event.findOneAndUpdate(
       { _id: eventId, $or: [{ settlingAt: null }, { settlingAt: { $lt: new Date(lockedAt.getTime() - 30_000) } }] },
       { $set: { settlingAt: lockedAt } },
-      { new: true, timestamps: false }
+      { returnDocument: 'after', timestamps: false }
     ).lean();
     if (!event) {
       if (await Event.exists({ _id: eventId })) throw new Error('SETTLEMENT_IN_PROGRESS');

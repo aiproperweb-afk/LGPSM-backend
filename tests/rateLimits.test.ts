@@ -39,6 +39,19 @@ describe('rate limits', () => {
     expect((await request(app).post('/api/auth/login').send({ email: 'other@x.test', password: 'whatever' })).status).toBe(401);
   });
 
+  it('three hundred staff signing in at once from one venue all get in, and guessing across accounts from one address is stopped', async () => {
+    const from = (ip: string, body: object) => request(app).post('/api/auth/login').set('X-Forwarded-For', ip).send(body);
+    const passwordHash = await bcrypt.hash('RightPass123!', 4);
+    await User.insertMany(Array.from({ length: 300 }, (_, i) => ({ fullName: `Staff ${i}`, email: `team${i}@x.test`, passwordHash, role: Role.SYSTEM_USER, isActive: true, isEmailVerified: true })));
+    const team = await Promise.all(Array.from({ length: 300 }, (_, i) => from('10.1.1.1', { email: `team${i}@x.test`, password: 'RightPass123!' })));
+    expect(team.every((r) => r.status === 200)).toBe(true);
+    const guesses: number[] = [];
+    for (let i = 0; i < 151; i++) guesses.push((await from('10.2.2.2', { email: `g${i}@x.test`, password: 'nope' })).status);
+    expect(guesses.slice(0, 150).every((x) => x === 401)).toBe(true);
+    expect(guesses[150]).toBe(429);
+    expect((await from('10.1.1.1', { email: 'door@x.test', password: 'RightPass123!' })).status).toBe(200);
+  });
+
   it('password recovery keeps its strict limit', async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 22; i++) statuses.push((await request(app).post('/api/auth/forgot-password').send({ email: 'nobody@x.test' })).status);

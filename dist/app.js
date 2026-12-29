@@ -37,6 +37,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const friendlyErrors_1 = require("./middlewares/friendlyErrors");
+const floodGuard_1 = require("./middlewares/floodGuard");
 const requestId_1 = require("./middlewares/requestId");
 const express_1 = __importDefault(require("express"));
 const mongoose_1 = __importDefault(require("mongoose"));
@@ -75,16 +76,6 @@ const app = (0, express_1.default)();
 app.set('trust proxy', 1);
 // Security and Middleware
 app.use((0, helmet_1.default)());
-// JSON lists compress to a fraction of their size: less to send, so faster on a slow connection and less for the host to carry. Files that are
-// already compressed (the card zips) are left alone by the middleware's own content-type check.
-app.use((0, compression_1.default)({ threshold: 1024 }));
-app.use(requestId_1.requestId);
-app.use(friendlyErrors_1.friendlyErrors);
-// Per-request logging (method, path, status, response time). Silenced during
-// the test suite so Jest output stays readable.
-if (env_1.env.NODE_ENV !== 'test') {
-    app.use((0, requestLogger_1.requestLogger)());
-}
 // Browsers send the origin without a trailing slash, so entries are normalised before matching
 const allowedOrigins = [
     env_1.env.FRONTEND_URL,
@@ -103,8 +94,21 @@ app.use((0, cors_1.default)({
     exposedHeaders: ['X-Invitation-Qr', 'Idempotent-Replay'],
     credentials: true,
 }));
+// Before anything that costs work (compressing, logging, reading a body, the database), and after CORS so that a browser can read the answer
+app.use(floodGuard_1.floodGuard);
+// JSON lists compress to a fraction of their size: less to send, so faster on a slow connection and less for the host to carry. Files that are
+// already compressed (the card zips) are left alone by the middleware's own content-type check.
+app.use((0, compression_1.default)({ threshold: 1024 }));
+app.use(requestId_1.requestId);
+app.use(friendlyErrors_1.friendlyErrors);
+// Per-request logging (method, path, status, response time). Silenced during
+// the test suite so Jest output stays readable.
+if (env_1.env.NODE_ENV !== 'test') {
+    app.use((0, requestLogger_1.requestLogger)());
+}
 // The raw bytes are kept so webhook signatures can be verified against exactly what the sender signed
 app.use(express_1.default.json({
+    limit: '256kb', // the longest list of guests one request may name (5,000) fits
     verify: (req, _res, buf) => {
         req.rawBody = buf;
     }

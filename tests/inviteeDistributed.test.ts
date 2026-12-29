@@ -50,6 +50,9 @@ afterAll(async () => { await Promise.all([A.m.disconnect(), B.m.disconnect(), mo
 
 describe('forced interleavings: each instance is paused between its own check and its own write', () => {
   afterEach(() => jest.restoreAllMocks());
+  // The instances normally wait for each other (utils/sharedLock.ts). Here the paused one has lost its lock, as when its lease ran out: the
+  // database alone must still keep the list right.
+  const lockLost = () => mongoose.connection.collection('sharedlocks').deleteMany({});
 
   it('restore (instance A) passes its check, then instance B imports the same person: the database refuses A, the archived record is untouched', async () => {
     const ev = await mkEvent();
@@ -57,7 +60,7 @@ describe('forced interleavings: each instance is paused between its own check an
     let importOutcome: any;
     const real = A.Invitee.updateOne.bind(A.Invitee);
     jest.spyOn(A.Invitee, 'updateOne').mockImplementationOnce(((...args: any[]) =>
-      runImport(B, ev, [['Name', 'Email'], ['Imported Ivy', 'forced@x.com']]).then((o: any) => { importOutcome = o; return (real as any)(...args); })) as any);
+      lockLost().then(() => runImport(B, ev, [['Name', 'Email'], ['Imported Ivy', 'forced@x.com']])).then((o: any) => { importOutcome = o; return (real as any)(...args); })) as any);
     const res = await A.inviteeSetService.restore(actor(), String(ev._id), [String(g._id)]);
     expect(importOutcome.ok && importOutcome.r.imported).toBe(1);
     expect(res.results[0]).toMatchObject({ status: 'DUPLICATE_ACTIVE', conflictsWith: { name: 'Imported Ivy', matchedOn: 'email' } });
@@ -73,6 +76,7 @@ describe('forced interleavings: each instance is paused between its own check an
     const realInsert = B.inviteeRepository.insertMany.bind(B.inviteeRepository);
     let restoreOutcome: any;
     jest.spyOn(B.inviteeRepository, 'insertMany').mockImplementationOnce((async (rows: any) => {
+      await lockLost();
       restoreOutcome = await A.inviteeSetService.restore(actor(), String(ev._id), [String(g._id)]);
       return realInsert(rows);
     }) as any);
@@ -91,7 +95,7 @@ describe('forced interleavings: each instance is paused between its own check an
     const g = await archivedGuest(ev, { mobile: '9876544444' });
     const real = A.Invitee.updateOne.bind(A.Invitee);
     jest.spyOn(A.Invitee, 'updateOne').mockImplementationOnce(((...args: any[]) =>
-      runImport(B, ev, [['Name', 'Mobile'], ['Imported Ivy', '+91 98765 44444']]).then(() => (real as any)(...args))) as any);
+      lockLost().then(() => runImport(B, ev, [['Name', 'Mobile'], ['Imported Ivy', '+91 98765 44444']])).then(() => (real as any)(...args))) as any);
     const res = await A.inviteeSetService.restore(actor(), String(ev._id), [String(g._id)]);
     expect(res.results[0]).toMatchObject({ status: 'DUPLICATE_ACTIVE', conflictsWith: { matchedOn: 'mobile' } });
     expect(await active(ev, { mobileKey: '919876544444' })).toBe(1);

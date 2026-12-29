@@ -22,7 +22,7 @@ export const notificationRepository = {
   },
 
   async markAsRead(id: string, userId: string): Promise<INotification | null> {
-    return await Notification.findOneAndUpdate({ _id: id, userId }, { isRead: true }, { new: true });
+    return await (Notification as any).findOneAndUpdate({ _id: id, userId }, { isRead: true }, { returnDocument: 'after' });
   },
 
   async markAllAsRead(userId: string) {

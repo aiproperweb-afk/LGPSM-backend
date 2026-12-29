@@ -27,7 +27,7 @@ export interface ContactReceipt {
 
 const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
 const normaliseForFingerprint = (v: string) => v.toLowerCase().replace(/\s+/g, ' ').trim();
-const toReceipt = (doc: Pick<IContactMessage, 'id' | 'status' | 'createdAt'>, duplicate: boolean): ContactReceipt => ({
+const toReceipt = (doc: Pick<IContactMessage, 'status' | 'createdAt'> & { id?: any }, duplicate: boolean): ContactReceipt => ({
   id: String(doc.id),
   status: doc.status,
   receivedAt: doc.createdAt,

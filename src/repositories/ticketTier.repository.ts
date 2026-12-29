@@ -16,10 +16,10 @@ export const ticketTierRepository = {
   },
 
   async update(id: string, updateData: Partial<ITicketTier>): Promise<ITicketTier | null> {
-    return await TicketTier.findByIdAndUpdate(id, updateData, { new: true });
+    return await TicketTier.findByIdAndUpdate(id, updateData, { returnDocument: 'after' });
   },
 
   async delete(id: string): Promise<ITicketTier | null> {
-    return await TicketTier.findByIdAndUpdate(id, { isActive: false }, { new: true });
+    return await TicketTier.findByIdAndUpdate(id, { isActive: false }, { returnDocument: 'after' });
   }
 };

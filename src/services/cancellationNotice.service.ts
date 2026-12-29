@@ -154,7 +154,7 @@ const noticeService = {
     const notices = await CancellationNotice.find({
       eventId,
       $or: [{ 'email.status': { $in: sendable } }, { 'whatsapp.status': { $in: sendable } }]
-    }).select('_id').lean();
+    } as any).select('_id').lean();
 
     const totals = { attempted: 0, sent: 0, failed: 0, unavailable: 0 };
     await mapLimit(notices, SEND_CONCURRENCY, async (n: any) => {
@@ -163,7 +163,7 @@ const noticeService = {
         const claimed: any = await CancellationNotice.findOneAndUpdate(
           { _id: n._id, [`${key}.status`]: { $in: sendable } },
           { $set: { [`${key}.status`]: 'SENDING', [`${key}.lastAttemptAt`]: new Date() }, $inc: { [`${key}.attempts`]: 1 } },
-          { new: true }
+          { returnDocument: 'after' }
         ).lean();
         if (!claimed) continue;
         const outcome = await this.sendOne(key, claimed, event);

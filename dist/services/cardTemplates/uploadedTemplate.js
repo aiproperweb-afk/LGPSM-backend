@@ -275,7 +275,7 @@ async function saveZones(t, zones, mode) {
     const dynamic = t.templateData?.dynamicDetails === true;
     const light = await isLightAtBottom(t.previewImageKey, W, H);
     const next = dynamic ? buildDynamicUploadedSpec(t.previewImageKey, W, H, light, zones) : buildUploadedSpec(t.previewImageKey, W, H, zones, light);
-    const updated = await Template_1.Template.findByIdAndUpdate(t._id, { designSpec: next, 'templateData.layoutVersion': 2, ...(dynamic ? { 'templateData.textAreas': mode, ...withTitleLimit(next) } : {}) }, { new: true });
+    const updated = await Template_1.Template.findByIdAndUpdate(t._id, { designSpec: next, 'templateData.layoutVersion': 2, ...(dynamic ? { 'templateData.textAreas': mode, ...withTitleLimit(next) } : {}) }, { returnDocument: 'after' });
     return { updated };
 }
 /** The areas kept inside the picture */

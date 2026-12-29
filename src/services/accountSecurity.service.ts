@@ -32,7 +32,7 @@ async function pendingPhoneSignup(email: string): Promise<IUser | null> {
 
 const markPhoneVerified = (userId: unknown, phone: string) =>
   // only if the number is still the one the code went to
-  User.updateOne({ _id: userId, phone }, { $set: { isPhoneVerified: true, phoneVerificationRequired: false } });
+  User.updateOne({ _id: userId, phone } as any, { $set: { isPhoneVerified: true, phoneVerificationRequired: false } });
 
 async function me(userId: string): Promise<IUser> {
   const user = await userRepository.findById(userId);

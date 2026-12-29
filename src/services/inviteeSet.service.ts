@@ -1,3 +1,4 @@
+import { withSharedLock } from '../utils/sharedLock';
 import { Session } from '../models/Session';
 import { stopSharingList } from './sessionSharing';
 import { accessSessionIdFor, inviteesAllowedFilter, inviteeAllowedInSession } from '../utils/sessionAccess';
@@ -90,11 +91,12 @@ export function lockReasonsBySet(invitees: IInvitee[], activity: Map<string, Gue
 export const lockedSetKeys = (invitees: IInvitee[], activity: Map<string, GuestActivity>): Set<string> => new Set(lockReasonsBySet(invitees, activity).keys());
 
 // Import and restore both read "who is on the list" and then write; running them one at a time per event stops a restore
-// and an upload from creating the same person twice. (In-process: a single backend instance; see docs for the limit.)
+// and an upload from creating the same person twice. Requests on this server queue in memory first; the shared lock then keeps
+// other server instances out, so a second or a backup server is safe to run.
 const chains = new Map<string, Promise<unknown>>();
 export function withEventLock<T>(eventId: string, fn: () => Promise<T>): Promise<T> {
   const prev = chains.get(eventId) || Promise.resolve();
-  const run = prev.catch(() => undefined).then(fn);
+  const run = prev.catch(() => undefined).then(() => withSharedLock(`event:${eventId}`, fn));
   const tail = run.catch(() => undefined);
   chains.set(eventId, tail);
   tail.then(() => { if (chains.get(eventId) === tail) chains.delete(eventId); });
@@ -186,7 +188,7 @@ export async function listNames(eventId: unknown): Promise<Map<string, string>> 
 /** A list for guests whose record was held by a list that no longer has them, filed under a session they still attend. */
 async function keepInNewList(eid: mongoose.Types.ObjectId, sessionId: string, group: IInvitee[], actor: Actor) {
   const home = await InviteeSet.create({
-    eventId: eid, sessionId: sessionId ? new mongoose.Types.ObjectId(sessionId) : null, name: 'Guest list', mode: 'APPEND',
+    eventId: eid, sessionId: sessionId ? new mongoose.Types.ObjectId(sessionId) : null, name: 'Guest list', mode: 'APPEND' as any,
     createdBy: mongoose.Types.ObjectId.isValid(actor.userId) ? new mongoose.Types.ObjectId(actor.userId) : undefined, createdByRole: actor.role,
     importedCount: group.length
   });
@@ -428,11 +430,11 @@ export const inviteeSetService = {
 
       for (const [stillIn, group] of homeless) await keepInNewList(eid, stillIn, group, actor);
       if (erase.length) {
-        await Invitee.deleteMany({ _id: { $in: erase } });
+        await Invitee.deleteMany({ _id: { $in: erase as any[] } });
         await InviteeSet.updateMany({ eventId: eid }, { $pull: { memberIds: { $in: erase } } });
       }
       if (setAsideIds.length) {
-        await Invitee.updateMany({ _id: { $in: setAsideIds } }, { $set: { archivedAt: new Date(), archivedReason: 'REMOVED_BY_ORGANIZER', archivedBy: actorId, archivedByRole: actor.role } });
+        await Invitee.updateMany({ _id: { $in: setAsideIds as any[] } }, { $set: { archivedAt: new Date(), archivedReason: 'REMOVED_BY_ORGANIZER', archivedBy: actorId, archivedByRole: actor.role } });
       }
 
       const removedAt = new Date();
@@ -461,7 +463,7 @@ export const inviteeSetService = {
     const list: any = await InviteeSet.findOne({ _id: inviteeSetId, removedAt: null });
     if (!list) return;
     if (typeof list.importedCount === 'number' && list.importedCount > 0) list.importedCount -= 1;
-    const active = await Invitee.countDocuments({ eventId: list.eventId, ...listFilter(list) });
+    const active = await Invitee.countDocuments({ eventId: list.eventId, ...listFilter(list) } as any);
     if (active > 0) { await list.save(); return; }
     const kept = await Invitee.countDocuments({ eventId: list.eventId, inviteeSetId: list._id }).setOptions({ includeArchived: true } as any);
     if (kept === 0) { await InviteeSet.deleteOne({ _id: list._id }); return; }
@@ -501,7 +503,7 @@ export const inviteeSetService = {
 
     for (const list of left) {
       const now: any = await InviteeSet.findById(list._id).lean();
-      if (now && (await Invitee.countDocuments({ eventId: eid, ...listFilter(now) })) === 0) await inviteeSetService.afterGuestRemoved(list._id, actor.userId);
+      if (now && (await Invitee.countDocuments({ eventId: eid, ...listFilter(now) } as any)) === 0) await inviteeSetService.afterGuestRemoved(list._id, actor.userId);
     }
   },
 
@@ -526,7 +528,7 @@ export const inviteeSetService = {
       if (guests.length === 0) throw fail(404, 'List not found');
       const ids = guests.map((g) => g._id);
       const list = await InviteeSet.create({
-        eventId: new mongoose.Types.ObjectId(eventId), sessionId: view ? view._id : null, name: clean, renamed: true, mode: 'APPEND',
+        eventId: new mongoose.Types.ObjectId(eventId), sessionId: view ? view._id : null, name: clean, renamed: true, mode: 'APPEND' as any,
         createdBy: mongoose.Types.ObjectId.isValid(actor.userId) ? new mongoose.Types.ObjectId(actor.userId) : undefined, createdByRole: actor.role,
         importedCount: ids.length, memberIds: view ? ids : []
       });

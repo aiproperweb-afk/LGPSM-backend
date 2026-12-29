@@ -144,7 +144,7 @@ const noticeService = {
         await (0, concurrency_1.mapLimit)(notices, SEND_CONCURRENCY, async (n) => {
             for (const key of ['email', 'whatsapp']) {
                 // claim: only one caller can move this channel into SENDING
-                const claimed = await CancellationNotice_1.CancellationNotice.findOneAndUpdate({ _id: n._id, [`${key}.status`]: { $in: sendable } }, { $set: { [`${key}.status`]: 'SENDING', [`${key}.lastAttemptAt`]: new Date() }, $inc: { [`${key}.attempts`]: 1 } }, { new: true }).lean();
+                const claimed = await CancellationNotice_1.CancellationNotice.findOneAndUpdate({ _id: n._id, [`${key}.status`]: { $in: sendable } }, { $set: { [`${key}.status`]: 'SENDING', [`${key}.lastAttemptAt`]: new Date() }, $inc: { [`${key}.attempts`]: 1 } }, { returnDocument: 'after' }).lean();
                 if (!claimed)
                     continue;
                 const outcome = await this.sendOne(key, claimed, event);

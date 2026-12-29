@@ -10,6 +10,7 @@ import { templateService } from './template.service';
 import { Session } from '../models/Session';
 import { Invitee } from '../models/Invitee';
 import { Invitation, InvitationDeliveryStatus } from '../models/Invitation';
+import { InvitationJob } from '../models/InvitationJob';
 import { CheckIn } from '../models/CheckIn';
 import { SystemUserAssignment } from '../models/SystemUserAssignment';
 import { Role } from '../models/User';
@@ -428,7 +429,7 @@ export class EventService {
     const updated = await Event.findOneAndUpdate(
       { _id: event._id, status: EventStatus.PUBLISHED },
       { $set: { admission: { opensAt: next.opensAt ? new Date(next.opensAt as any) : null, closesAt: next.closesAt ? new Date(next.closesAt as any) : null } } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) throw new Error('EVENT_CLOSED');
     return updated;
@@ -466,7 +467,7 @@ export class EventService {
           ...(cleanReason ? { cancellationReason: cleanReason } : {}),
           finalAdmissionSeq: { $ifNull: ['$admissionSeq', 0] }
         } }],
-        { new: true, updatePipeline: true, timestamps: false }
+        { returnDocument: 'after', updatePipeline: true, timestamps: false }
       );
       if (cancelled) event = cancelled;
       else {
@@ -531,7 +532,7 @@ export class EventService {
     const closed = await Event.findOneAndUpdate(
       { _id: event._id, status: EventStatus.PUBLISHED },
       [{ $set: { status: EventStatus.COMPLETED, closedAt: new Date(), closedBy: new mongoose.Types.ObjectId(actor.userId), finalAdmissionSeq: { $ifNull: ['$admissionSeq', 0] } } }],
-      { new: true, updatePipeline: true, timestamps: false }
+      { returnDocument: 'after', updatePipeline: true, timestamps: false }
     );
     if (!closed) throw new Error('INVALID_TRANSITION');
     return closed;
@@ -645,6 +646,7 @@ export async function purgeOperationalData(eventId: string) {
   ]);
   // Everything else that names the event's guests or their passes goes with them
   await Promise.all([
+    InvitationJob.deleteMany({ eventId: eventObjId }),
     CredentialEvent.deleteMany({ eventId: eventObjId }),
     CardNumber.deleteMany({ eventId: eventObjId }),
     PassNotice.deleteMany({ eventId: eventObjId }),

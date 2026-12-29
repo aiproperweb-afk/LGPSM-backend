@@ -52,7 +52,7 @@ const platformRate = (settings) => {
 };
 async function load() {
     // Upsert so the defaults exist without a separate seeding step
-    return PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $setOnInsert: { key: KEY } }, { new: true, upsert: true, setDefaultsOnInsert: true });
+    return PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $setOnInsert: { key: KEY } }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
 }
 // The platform settings are read on almost every bill, notification and event, and change only when an administrator saves them (any write
 // clears this cache: see models/PlatformSettings.ts). Readers use the cached copy (a plain object); anything that decides a write reads fresh.
@@ -72,7 +72,7 @@ exports.platformSettingsService = {
     },
     async updateEventFeatures(features) {
         const set = Object.fromEntries(Object.entries(features).filter(([k]) => featureKeys.includes(k)).map(([k, v]) => [`eventFeatures.${k}`, !!v]));
-        const doc = await PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { new: true, upsert: true, setDefaultsOnInsert: true });
+        const doc = await PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
         return pick(doc.eventFeatures, featureKeys);
     },
     async getNotificationPreferences() {
@@ -81,9 +81,9 @@ exports.platformSettingsService = {
     async updateNotificationPreferences(prefs) {
         // the in-app choices that so far followed the email ones are written down first, so changing email leaves them as they were
         const before = await this.getPushPreferences();
-        await PlatformSettings_1.PlatformSettings.updateOne({ key: KEY }, [{ $set: Object.fromEntries(notificationKeys.map((k) => [`pushPreferences.${k}`, { $ifNull: [`$pushPreferences.${k}`, before[k]] }])) }]);
+        await PlatformSettings_1.PlatformSettings.updateOne({ key: KEY }, [{ $set: Object.fromEntries(notificationKeys.map((k) => [`pushPreferences.${k}`, { $ifNull: [`$pushPreferences.${k}`, before[k]] }])) }], { updatePipeline: true });
         const set = Object.fromEntries(Object.entries(prefs).filter(([k]) => notificationKeys.includes(k)).map(([k, v]) => [`notificationPreferences.${k}`, !!v]));
-        const doc = await PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { new: true, upsert: true, setDefaultsOnInsert: true });
+        const doc = await PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
         return pick(doc.notificationPreferences, notificationKeys);
     },
     async getPushPreferences() {
@@ -92,7 +92,7 @@ exports.platformSettingsService = {
     },
     async updatePushPreferences(prefs) {
         const set = Object.fromEntries(Object.entries(prefs).filter(([k]) => notificationKeys.includes(k)).map(([k, v]) => [`pushPreferences.${k}`, !!v]));
-        await PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { new: true, upsert: true, setDefaultsOnInsert: true });
+        await PlatformSettings_1.PlatformSettings.findOneAndUpdate({ key: KEY }, { $set: set }, { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true });
         return this.getPushPreferences();
     },
     async getPricing() {

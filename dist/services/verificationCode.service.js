@@ -25,7 +25,7 @@ async function issue(key, target, deliver) {
     const codeHash = await bcrypt_1.default.hash(code, 10);
     await deliver(code);
     const now = new Date();
-    await VerificationCode_1.VerificationCode.findOneAndUpdate({ key }, { key, target, codeHash, expiresAt: new Date(now.getTime() + VerificationCode_1.CODE_EXPIRY_MINUTES * 60 * 1000), attempts: 0, lastSentAt: now }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    await VerificationCode_1.VerificationCode.findOneAndUpdate({ key }, { key, target, codeHash, expiresAt: new Date(now.getTime() + VerificationCode_1.CODE_EXPIRY_MINUTES * 60 * 1000), attempts: 0, lastSentAt: now }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });
 }
 exports.verificationCodeService = {
     issue,
@@ -52,7 +52,7 @@ exports.verificationCodeService = {
      * one database step, so requests sent together cannot get more guesses.
      */
     async consume(key, code) {
-        const record = await VerificationCode_1.VerificationCode.findOneAndUpdate({ key, expiresAt: { $gt: new Date() }, attempts: { $lt: VerificationCode_1.MAX_CODE_ATTEMPTS } }, { $inc: { attempts: 1 } }, { new: true });
+        const record = await VerificationCode_1.VerificationCode.findOneAndUpdate({ key, expiresAt: { $gt: new Date() }, attempts: { $lt: VerificationCode_1.MAX_CODE_ATTEMPTS } }, { $inc: { attempts: 1 } }, { returnDocument: 'after' });
         if (!record)
             throw { statusCode: 400, code: 'CODE_EXPIRED', message: 'This code is no longer valid. Please ask for a new one.' };
         if (!(await bcrypt_1.default.compare(code, record.codeHash))) {

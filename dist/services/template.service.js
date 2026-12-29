@@ -76,7 +76,7 @@ exports.templateService = {
     async updateOwnTemplate(id, userId, updateData) {
         if (!mongoose_1.default.Types.ObjectId.isValid(id))
             throw new Error('TEMPLATE_NOT_FOUND');
-        const template = await Template_1.Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, updateData, { new: true });
+        const template = await Template_1.Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, updateData, { returnDocument: 'after' });
         if (!template)
             throw new Error('TEMPLATE_NOT_FOUND');
         return template;
@@ -94,7 +94,7 @@ exports.templateService = {
     async deleteOwnTemplate(id, userId) {
         if (!mongoose_1.default.Types.ObjectId.isValid(id))
             throw new Error('TEMPLATE_NOT_FOUND');
-        const template = await Template_1.Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, { isActive: false }, { new: true });
+        const template = await Template_1.Template.findOneAndUpdate({ _id: id, ownerId: userId, isActive: { $ne: false } }, { isActive: false }, { returnDocument: 'after' });
         if (!template)
             throw new Error('TEMPLATE_NOT_FOUND');
         return template;

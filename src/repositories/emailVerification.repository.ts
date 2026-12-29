@@ -27,7 +27,7 @@ export const emailVerificationRepository = {
         attempts: 0,
         lastSentAt: now,
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     ) as unknown as IEmailVerification;
   },
 

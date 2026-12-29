@@ -1,5 +1,6 @@
 import fs from 'fs';
 import sharp from 'sharp';
+import { artwork, onArtwork } from './artwork';
 import { assetPath } from '../../utils/assetPath';
 import { ensureCardFonts, fontStack, fontFileFor } from './fonts';
 import { clean, escapeXml, fit, MASTER_HEIGHT, MASTER_WIDTH, MasterCardInput, Wrapped } from './masterCard';
@@ -323,9 +324,9 @@ export async function renderThemedCard(design: ThemedDesign, input: MasterCardIn
     block.draw('top' in at ? at.top : at.middle - block.height / 2, svg, layers);
   }
 
-  const base = await sharp(cached(`${theme.key}.jpg`)).resize(width, height, { fit: 'fill', kernel: 'lanczos3' }).png().toBuffer();
+  const base = await artwork(`theme:${theme.key}`, () => cached(`${theme.key}.jpg`), { width, height });
   const composites: Layer[] = [];
   if (svg.length) composites.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${svg.join('')}</svg>`), left: 0, top: 0 });
   composites.push(...layers);
-  return sharp(base).composite(composites).png({ compressionLevel: 6 }).toBuffer();
+  return onArtwork(base).composite(composites).png({ compressionLevel: 4 }).toBuffer();
 }

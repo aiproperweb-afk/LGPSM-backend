@@ -39,6 +39,8 @@ function loadInstance(label: string): Instance {
     const m = require('mongoose');
     const models = require('../src/models/Invitee');
     for (const n of ['InviteeSet', 'Invitation', 'CheckIn', 'CredentialEvent', 'PassNotice', 'Event', 'User', 'Session', 'AuditLog', 'SystemUserAssignment', 'CancellationNotice']) require(`../src/models/${n}`);
+    // Mongoose loads its list types on first use; outside this block that would hand this copy the other copy's types
+    new models.Invitee({ name: 'x', sessionAccess: [{ sessionId: new m.Types.ObjectId(), allowed: true }] }).validateSync();
     const emailProvider = require('../src/utils/email.provider');
     const whatsappService = require('../src/services/whatsapp.service').whatsappService;
     jest.spyOn(emailProvider, 'sendEmail').mockImplementation((async (to: string) => { emailCalls.push({ inst: label, to }); return true; }) as any);

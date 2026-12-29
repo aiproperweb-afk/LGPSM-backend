@@ -43,7 +43,7 @@ const throttleUpdate = (inc) => ({
 /** Takes one unit of an account's allowance atomically; false when it is used up. */
 async function spendResetAllowance(email, field, max) {
     try {
-        await PasswordResetThrottle_1.PasswordResetThrottle.findOneAndUpdate({ email, [field]: { $lt: max } }, throttleUpdate(field), { upsert: true, new: true });
+        await PasswordResetThrottle_1.PasswordResetThrottle.findOneAndUpdate({ email, [field]: { $lt: max } }, throttleUpdate(field), { upsert: true, returnDocument: 'after' });
         return true;
     }
     catch (e) {
@@ -560,7 +560,7 @@ exports.authService = {
             expiresAt: new Date(now.getTime() + PasswordResetOtp_1.RESET_OTP_EXPIRY_MINUTES * 60 * 1000),
             attempts: 0,
             lastSentAt: now,
-        }, { upsert: true, new: true, setDefaultsOnInsert: true });
+        }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });
         void (0, email_provider_1.sendEmail)(user.email, 'Your EventQRapp password reset code', `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px 24px;border:1px solid #e5e7eb;border-radius:8px">
           <h2 style="color:#111827;margin-top:0">Reset your password</h2>
           <p style="color:#374151">Hello ${(0, html_1.escapeHtml)(user.fullName)}, use this code to reset your EventQRapp password. It expires in <strong>${PasswordResetOtp_1.RESET_OTP_EXPIRY_MINUTES} minutes</strong>.</p>
@@ -582,7 +582,7 @@ exports.authService = {
             ...(role ? { role } : {}),
             expiresAt: { $gt: new Date() },
             attempts: { $lt: PasswordResetOtp_1.MAX_RESET_OTP_ATTEMPTS },
-        }, { $inc: { attempts: 1 } }, { new: true });
+        }, { $inc: { attempts: 1 } }, { returnDocument: 'after' });
         if (!record)
             throw invalid;
         const throttled = await PasswordResetThrottle_1.PasswordResetThrottle.findOne({ email: normalised }).select('failedGuesses').lean();

@@ -38,6 +38,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.credentialService = void 0;
 const mongoose_1 = __importDefault(require("mongoose"));
+const transactions_1 = require("../utils/transactions");
 const Invitee_1 = require("../models/Invitee");
 const Event_1 = require("../models/Event");
 const CredentialEvent_1 = require("../models/CredentialEvent");
@@ -51,19 +52,6 @@ const cancellationNotice_service_1 = require("./cancellationNotice.service");
 const admissionWindow_1 = require("../utils/admissionWindow");
 const inviteeClaim_1 = require("../utils/inviteeClaim");
 const err = (code, extra = {}) => Object.assign(new Error(code), extra);
-let txSupport;
-function supportsTransactions() {
-    txSupport ??= (async () => {
-        try {
-            const hello = await mongoose_1.default.connection.db.admin().command({ hello: 1 });
-            return !!(hello.setName || hello.msg === 'isdbgrid');
-        }
-        catch {
-            return false;
-        }
-    })();
-    return txSupport;
-}
 async function loadForAction(actor, inviteeId) {
     if (actor.role !== User_1.Role.ADMIN && actor.role !== User_1.Role.ORGANIZER)
         throw err('FORBIDDEN');
@@ -87,13 +75,13 @@ exports.credentialService = {
     },
     /** Called by send / resend after a pass was delivered: keeps the version counter and the history complete. Never throws into the send. */
     async recordIssuance(args) {
-        const { invitee, tokenHash, source } = args;
-        const had = !!(invitee.credentialVersion || (await CredentialEvent_1.CredentialEvent.exists({ inviteeId: invitee._id })));
+        const { invitee, tokenHash, source, session } = args;
+        const had = !!(invitee.credentialVersion || (await CredentialEvent_1.CredentialEvent.exists({ inviteeId: invitee._id }).session(session ?? null)));
         const version = had ? (invitee.credentialVersion || 1) + 1 : 1;
         // every admission credential has an identity of its own; history rows about it carry it, and a replacement points at the one it replaced
         const credentialId = new mongoose_1.default.Types.ObjectId();
         const previousCredentialId = had ? invitee.credentialId : undefined;
-        await Invitee_1.Invitee.updateOne({ _id: invitee._id }, { $set: { credentialVersion: version, credentialId } });
+        await Invitee_1.Invitee.updateOne({ _id: invitee._id }, { $set: { credentialVersion: version, credentialId } }, { session });
         invitee.credentialVersion = version;
         invitee.credentialId = credentialId;
         const base = {
@@ -104,7 +92,7 @@ exports.credentialService = {
         await CredentialEvent_1.CredentialEvent.create([
             { ...base, type: had ? 'REPLACED' : 'ISSUED', previousVersion: had ? version - 1 : undefined, previousCredentialId },
             { ...base, type: 'ACTIVATED' }
-        ], { ordered: true });
+        ], { ordered: true, session });
     },
     async revoke(actor, inviteeId, input) {
         const problem = (0, credentialPolicy_1.validateReason)('REVOKE', input.category, input.note);
@@ -122,7 +110,7 @@ exports.credentialService = {
         const note = (0, credentialPolicy_1.cleanNote)(input.note);
         const category = input.category;
         // conditional: two revokes at once produce one revocation and one notice
-        const updated = await Invitee_1.Invitee.findOneAndUpdate({ _id: invitee._id, credentialRevokedAt: null }, { $set: { credentialRevokedAt: now, credentialRevocation: { category, note, by: new mongoose_1.default.Types.ObjectId(actor.userId), at: now } } }, { new: true });
+        const updated = await Invitee_1.Invitee.findOneAndUpdate({ _id: invitee._id, credentialRevokedAt: null }, { $set: { credentialRevokedAt: now, credentialRevocation: { category, note, by: new mongoose_1.default.Types.ObjectId(actor.userId), at: now } } }, { returnDocument: 'after' });
         if (!updated)
             return { alreadyRevoked: true, invitee };
         const version = invitee.credentialVersion || 1;
@@ -198,7 +186,7 @@ exports.credentialService = {
         const note = (0, credentialPolicy_1.cleanNote)(input.note);
         const category = input.category;
         const doSwap = async (session) => {
-            const swapped = await Invitee_1.Invitee.findOneAndUpdate({ _id: invitee._id, qrTokenHash: previousHash }, { $set: { qrTokenHash: newHash, qrTokenCipher: cipher, credentialRevokedAt: null, credentialRevocation: null, credentialVersion: version, credentialId, ...adoption } }, { new: true, session });
+            const swapped = await Invitee_1.Invitee.findOneAndUpdate({ _id: invitee._id, qrTokenHash: previousHash }, { $set: { qrTokenHash: newHash, qrTokenCipher: cipher, credentialRevokedAt: null, credentialRevocation: null, credentialVersion: version, credentialId, ...adoption } }, { returnDocument: 'after', session });
             if (!swapped)
                 throw err('CONFLICT');
             const [credentialEvent] = await CredentialEvent_1.CredentialEvent.create([
@@ -212,7 +200,7 @@ exports.credentialService = {
             return { swapped, credentialEvent, notice };
         };
         let result;
-        if (await supportsTransactions()) {
+        if (await (0, transactions_1.supportsTransactions)()) {
             const session = await mongoose_1.default.startSession();
             try {
                 let r;
@@ -225,7 +213,7 @@ exports.credentialService = {
         }
         else {
             // No transactions (standalone database): swap first, and undo it if the history/notice cannot be written
-            const swapped = await Invitee_1.Invitee.findOneAndUpdate({ _id: invitee._id, qrTokenHash: previousHash }, { $set: { qrTokenHash: newHash, qrTokenCipher: cipher, credentialRevokedAt: null, credentialRevocation: null, credentialVersion: version, credentialId, ...adoption } }, { new: true });
+            const swapped = await Invitee_1.Invitee.findOneAndUpdate({ _id: invitee._id, qrTokenHash: previousHash }, { $set: { qrTokenHash: newHash, qrTokenCipher: cipher, credentialRevokedAt: null, credentialRevocation: null, credentialVersion: version, credentialId, ...adoption } }, { returnDocument: 'after' });
             if (!swapped)
                 throw err('CONFLICT');
             try {

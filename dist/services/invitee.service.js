@@ -430,7 +430,7 @@ exports.inviteeService = {
                     archivedAt: now, archivedReason: 'REMOVED_BY_ORGANIZER', archivedBy: actor, archivedByRole: actorRole,
                     ...(passOut ? { credentialRevokedAt: now, credentialRevocation: { category: 'ACCESS_WITHDRAWN', note: 'Removed from the guest list', by: actor, at: now } } : {})
                 }
-            }, { new: true });
+            }, { returnDocument: 'after' });
             if (!removed)
                 throw new Error('DELETE_FAILED');
             if (passOut) {

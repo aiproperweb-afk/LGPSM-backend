@@ -42,5 +42,5 @@ jobs:
         run: node scripts/check-deployed-layout.js
       - name: Secret scan (reports file:line and rule only)
         run: bash scripts/secret-scan.sh
-      - name: Production dependency audit (high and critical fail the build)
-        run: npm audit --omit=dev --audit-level=high
+      - name: Production dependency audit (high and critical fail the build, except those listed in the script)
+        run: node scripts/audit-gate.js

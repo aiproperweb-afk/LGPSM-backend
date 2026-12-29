@@ -1,5 +1,6 @@
 import { friendlyError } from '../utils/friendlyError';
 import { env } from '../config/env';
+import { callProvider, ProviderBusy, retryAfterMs } from '../utils/providerCalls';
 
 export function normalizePhoneNumber(phone?: string): string {
   if (!phone || typeof phone !== 'string') return '';
@@ -51,6 +52,9 @@ export function describeWhatsAppError(message: string | undefined): string {
   }
 }
 
+/** Meta's ways of saying "slow down" (the application's, the account's and the number's own limits): the message was not taken */
+const tooFast = (response: { status: number }, data: any) => response.status === 429 || [4, 80007, 130429].includes(Number(data?.error?.code));
+
 export const whatsappService = {
   normalizePhoneNumber,
 
@@ -84,12 +88,14 @@ export const whatsappService = {
         Authorization: `Bearer ${accessToken}`,
       },
       body: formData,
+      signal: AbortSignal.timeout(30_000),
     });
 
     const data: any = await response.json();
 
     if (!response.ok || !data.id) {
       const errMsg = data.error?.message || data.error?.error_data?.details || 'Media upload failed';
+      if (tooFast(response, data)) throw new ProviderBusy(`WHATSAPP_MEDIA_UPLOAD_FAILED: ${errMsg}`, retryAfterMs(response.headers?.get?.('retry-after')));
       throw new Error(`WHATSAPP_MEDIA_UPLOAD_FAILED: ${errMsg}`);
     }
 
@@ -160,12 +166,14 @@ export const whatsappService = {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(20_000),
     });
 
     const data: any = await response.json();
 
     if (!response.ok) {
       const errMsg = data.error?.message || data.error?.error_data?.details || 'WhatsApp API request failed';
+      if (tooFast(response, data)) throw new ProviderBusy(`WHATSAPP_TEMPLATE_SEND_FAILED: ${errMsg}`, retryAfterMs(response.headers?.get?.('retry-after')));
       throw new Error(`WHATSAPP_TEMPLATE_SEND_FAILED: ${errMsg}`);
     }
 
@@ -345,8 +353,8 @@ export const whatsappService = {
   },
 
   async sendInvitationWhatsApp(params: SendWhatsAppInvitationParams): Promise<{ messageId: string; mediaId: string }> {
-    const mediaId = await this.uploadMedia(params.qrBuffer);
-    const { messageId } = await this.sendTemplateMessage({
+    const mediaId = await callProvider('whatsapp', () => this.uploadMedia(params.qrBuffer), true);
+    const { messageId } = await callProvider('whatsapp', () => this.sendTemplateMessage({
       recipientPhone: params.recipientPhone,
       mediaId,
       inviteeName: params.inviteeName,
@@ -354,7 +362,7 @@ export const whatsappService = {
       eventDate: params.eventDate,
       eventTime: params.eventTime,
       venue: params.venue,
-    });
+    }), true);
 
     return { messageId, mediaId };
   },

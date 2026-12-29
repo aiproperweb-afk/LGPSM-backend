@@ -20,10 +20,10 @@ exports.orderRepository = {
         const total = await Order_1.Order.countDocuments({ userId });
         return { orders, total, page, totalPages: Math.ceil(total / limit) };
     },
-    async updateStatus(id, status, providerOrderId) {
+    async updateStatus(id, status, providerOrderId, session) {
         const update = { status };
         if (providerOrderId)
             update.providerOrderId = providerOrderId;
-        return await Order_1.Order.findByIdAndUpdate(id, update, { new: true });
+        return await Order_1.Order.findByIdAndUpdate(id, update, { returnDocument: 'after', session });
     }
 };

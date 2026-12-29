@@ -1,5 +1,6 @@
 import fs from 'fs';
 import sharp from 'sharp';
+import { artwork, onArtwork } from './artwork';
 import { assetPath } from '../../utils/assetPath';
 import { ensureCardFonts, fontStack } from './fonts';
 import { clean, escapeXml, fit, MASTER_WIDTH, MasterCardInput } from './masterCard';
@@ -79,11 +80,10 @@ async function inkWidth(attrs: string, inner: string): Promise<number> {
   return trimmed.info.width;
 }
 const round2 = (n: number) => Math.round(n * 100) / 100;
-let art: Buffer | undefined;
 
 export async function renderRotaryCard(input: RotaryCardInput): Promise<Buffer> {
   await ensureCardFonts();
-  art = art ?? fs.readFileSync(assetPath('cardTemplates', 'themes', 'rotary-muktodhara.jpg'));
+  const art = await artwork('rotary-muktodhara', () => fs.readFileSync(assetPath('cardTemplates', 'themes', 'rotary-muktodhara.jpg')));
   const text = (value: string, y: number, family: string, weight: number, size: number, extra = '', fill = INK) =>
     `<text x="${CENTRE}" y="${y}" text-anchor="middle" font-family="${fontStack(family)}" font-weight="${weight}" font-size="${size}" fill="${fill}"${extra}>${value}</text>`;
   const svg: string[] = [];
@@ -159,7 +159,7 @@ export async function renderRotaryCard(input: RotaryCardInput): Promise<Buffer> 
   }
 
   const overlay = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${ROTARY_WIDTH}" height="${ROTARY_HEIGHT}">${svg.join('')}</svg>`);
-  const card = await sharp(art).composite([{ input: overlay, left: 0, top: 0 }, ...layers]).png().toBuffer();
+  const card = await onArtwork(art).composite([{ input: overlay, left: 0, top: 0 }, ...layers]).png().toBuffer();
   // full size for cards that are sent or printed; previews ask for a smaller one in the other designs' terms
   return input.scale ? sharp(card).resize(Math.round(MASTER_WIDTH * input.scale)).png().toBuffer() : card;
 }

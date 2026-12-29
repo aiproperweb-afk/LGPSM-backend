@@ -1,6 +1,7 @@
 import { alertService } from './alert.service';
 import { PLATFORM_CURRENCY } from '../constants/currency';
 import crypto from 'crypto';
+import { allOrNothing } from '../utils/transactions';
 import { orderRepository } from '../repositories/order.repository';
 import { paymentRepository } from '../repositories/payment.repository';
 import { invoiceRepository } from '../repositories/invoice.repository';
@@ -43,20 +44,21 @@ function safeEqualHex(expected: string, provided: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// Settles a payment exactly once. Only the call that actually flips the payment to PAID updates the
-// order, the tier's sold count and the invoice, so replays and concurrent confirmations are no-ops.
+// Settles a payment exactly once. Only the call that actually flips the payment to PAID updates the order, the tier's sold count and the
+// invoice, so replays and concurrent confirmations are no-ops. All of it is one transaction: a server that stops half way leaves the payment
+// unsettled, and the provider's next notice settles it whole (it can never be paid without an order and an invoice to show for it).
 async function settlePaid(providerOrderId: string, providerPaymentId: string): Promise<void> {
-  const payment = await paymentRepository.claimPaid(providerOrderId, providerPaymentId);
-  if (!payment) return;
+  const settled = await allOrNothing(async (session) => {
+    const payment = await paymentRepository.claimPaid(providerOrderId, providerPaymentId, session);
+    if (!payment) return null;
 
-  const order = await orderRepository.updateStatus((payment.orderId as any).toString(), OrderStatus.PAID);
-  if (order && order.kind !== 'EVENT_BILL' && order.ticketTierId) {
-    await TicketTier.findByIdAndUpdate(order.ticketTierId, { $inc: { sold: order.quantity } });
-  }
+    const order = await orderRepository.updateStatus((payment.orderId as any).toString(), OrderStatus.PAID, undefined, session);
+    if (order && order.kind !== 'EVENT_BILL' && order.ticketTierId) {
+      await TicketTier.findByIdAndUpdate(order.ticketTierId, { $inc: { sold: order.quantity } }, { session });
+    }
+    if (await invoiceRepository.findByPaymentId((payment._id as any).toString(), session)) return null;
 
-  const existing = await invoiceRepository.findByPaymentId((payment._id as any).toString());
-  if (!existing) {
-    const event: any = await Event.findById(payment.eventId as any).select('title').lean();
+    const event: any = await Event.findById(payment.eventId as any).select('title').session(session ?? null).lean();
     const invoiceNumber = `INV-${Date.now()}-${crypto.randomInt(1000, 10000)}`;
     await invoiceRepository.create({
       invoiceNumber,
@@ -71,17 +73,18 @@ async function settlePaid(providerOrderId: string, providerPaymentId: string): P
       paymentMethod: 'RAZORPAY',
       paymentStatus: 'PAID',
       issuedAt: new Date()
-    });
-    if (order?.kind === 'EVENT_BILL') {
-      await alertService.notifyUser(payment.userId, {
-        type: 'PAYMENT',
-        title: 'Payment received',
-        message: `We received ₹${Number(payment.totalAmount).toLocaleString('en-IN', { maximumFractionDigits: 2 })} for "${event?.title || 'your event'}" (invoice ${invoiceNumber}).`,
-        entityType: 'Event',
-        entityId: payment.eventId
-      });
-    }
-  }
+    }, session);
+    return order?.kind === 'EVENT_BILL' ? { payment, title: event?.title, invoiceNumber } : null;
+  });
+  // told only once it is all recorded
+  if (!settled) return;
+  await alertService.notifyUser(settled.payment.userId, {
+    type: 'PAYMENT',
+    title: 'Payment received',
+    message: `We received ₹${Number(settled.payment.totalAmount).toLocaleString('en-IN', { maximumFractionDigits: 2 })} for "${settled.title || 'your event'}" (invoice ${settled.invoiceNumber}).`,
+    entityType: 'Event',
+    entityId: settled.payment.eventId
+  });
 }
 
 export const paymentService = {

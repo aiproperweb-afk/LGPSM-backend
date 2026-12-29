@@ -88,7 +88,7 @@ exports.passNoticeService = {
         const sendable = opts.retry ? ['PENDING', 'FAILED', 'UNAVAILABLE', ...(opts.includeUnknown ? ['UNKNOWN'] : [])] : ['PENDING'];
         const totals = { attempted: 0, sent: 0, failed: 0, unavailable: 0 };
         for (const key of ['email', 'whatsapp']) {
-            const claimed = await PassNotice_1.PassNotice.findOneAndUpdate({ _id: noticeId, [`${key}.status`]: { $in: sendable } }, { $set: { [`${key}.status`]: 'SENDING', [`${key}.lastAttemptAt`]: new Date() }, $inc: { [`${key}.attempts`]: 1 } }, { new: true }).lean();
+            const claimed = await PassNotice_1.PassNotice.findOneAndUpdate({ _id: noticeId, [`${key}.status`]: { $in: sendable } }, { $set: { [`${key}.status`]: 'SENDING', [`${key}.lastAttemptAt`]: new Date() }, $inc: { [`${key}.attempts`]: 1 } }, { returnDocument: 'after' }).lean();
             if (!claimed)
                 continue;
             const outcome = await this.sendOne(key, claimed);

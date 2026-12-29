@@ -36,6 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.nestedTooDeep = nestedTooDeep;
 exports.convertStitchDesign = convertStitchDesign;
 const cheerio = __importStar(require("cheerio"));
 const sharp_1 = __importDefault(require("sharp"));
@@ -386,6 +387,20 @@ async function qualityGate(spec) {
     return problems;
 }
 // ---------- entry point ----------
+const MAX_NESTING = 256; // real pages stay well below 50
+const NEVER_CLOSED = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
+/** Pages nested absurdly deep can stall the parser's helper library (domutils 3, whose fix cheerio cannot use yet), so they are not parsed. */
+function nestedTooDeep(html) {
+    let depth = 0;
+    // nothing after the last group, so the search never has to step back: its time grows only with the page's size
+    for (const [, closing, name, rest] of html.matchAll(/<(\/?)([a-z][a-z0-9:-]*)([^<>]*)/gi)) {
+        if (closing)
+            depth = Math.max(0, depth - 1);
+        else if (!rest.endsWith('/') && !NEVER_CLOSED.test(name) && ++depth > MAX_NESTING)
+            return true;
+    }
+    return false;
+}
 async function convertStitchDesign(input) {
     const notes = [];
     const preset = designSpec_1.CANVAS_PRESETS[input.preset];
@@ -393,6 +408,8 @@ async function convertStitchDesign(input) {
         return { ready: false, fidelity: 'NONE', notes: ['That canvas size does not suit this kind of template'] };
     if (!input.html || input.html.length > MAX_HTML_FOR_PARSE)
         return { ready: false, fidelity: 'NONE', notes: ['The generated design was empty or too large to convert'] };
+    if (nestedTooDeep(input.html))
+        return { ready: false, fidelity: 'NONE', notes: ['The generated design was too complicated to convert'] };
     let $;
     try {
         $ = cheerio.load(input.html, { scriptingEnabled: false });

@@ -34,7 +34,7 @@ export const userRepository = {
   },
 
   async updateById(id: string, updateData: Partial<IUser>): Promise<IUser | null> {
-    return User.findByIdAndUpdate(id, updateData, { new: true, runValidators: true });
+    return User.findByIdAndUpdate(id, updateData, { returnDocument: 'after', runValidators: true });
   },
 
   /** Marks one organizer sign-up verified (the account a code was sent for). Without an id (old codes) every unverified organizer on the email. */

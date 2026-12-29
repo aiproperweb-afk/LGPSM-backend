@@ -14,9 +14,9 @@ exports.categoryRepository = {
         return await Category_1.Category.findById(id);
     },
     async update(id, updateData) {
-        return await Category_1.Category.findByIdAndUpdate(id, updateData, { new: true });
+        return await Category_1.Category.findByIdAndUpdate(id, updateData, { returnDocument: 'after' });
     },
     async delete(id) {
-        return await Category_1.Category.findByIdAndUpdate(id, { isActive: false }, { new: true });
+        return await Category_1.Category.findByIdAndUpdate(id, { isActive: false }, { returnDocument: 'after' });
     }
 };

@@ -25,8 +25,10 @@ router.use(authenticate_1.authenticate);
 router.post('/send', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), requireVerifiedOrganizer_1.requireVerifiedOrganizer, rateLimiter_1.invitationSendLimiter, validate(invitation_validator_1.sendInvitationSchema), (0, auditAction_1.auditAction)({ action: 'INVITATION_SEND', entityType: 'Invitation', critical: true, describe: 'Invitations dispatched' }), invitation_controller_1.invitationController.sendInvitations);
 // POST /api/v1/events/:eventId/invitations/resend
 router.post('/resend', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), requireVerifiedOrganizer_1.requireVerifiedOrganizer, rateLimiter_1.invitationSendLimiter, validate(invitation_validator_1.resendInvitationSchema), (0, auditAction_1.auditAction)({ action: 'INVITATION_RESEND', entityType: 'Invitation', critical: true, describe: 'Invitations re-dispatched (previous credential superseded)' }), invitation_controller_1.invitationController.resendInvitations);
+// GET /api/v1/events/:eventId/invitations/jobs/current  and  /jobs/:jobId : how a send that goes on in the background is doing
+router.get('/jobs/:jobId', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), invitation_controller_1.invitationController.sendProgress);
 // GET /api/v1/events/:eventId/invitations/preview
-router.get('/preview', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), invitation_controller_1.invitationController.previewInvitationCard);
+router.get('/preview', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), rateLimiter_1.cardPreviewLimiter, invitation_controller_1.invitationController.previewInvitationCard);
 // GET /api/v1/events/:eventId/invitations
 router.get('/', (0, authorizeRoles_1.authorizeRoles)(User_1.Role.ORGANIZER, User_1.Role.ADMIN), invitation_controller_1.invitationController.getInvitations);
 // DELETE /api/v1/events/:eventId/invitations/history  (hides delivery history; records are kept)

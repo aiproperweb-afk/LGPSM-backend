@@ -8,6 +8,7 @@ exports.renderTemplateCard = renderTemplateCard;
 exports.sampleTexts = sampleTexts;
 const fs_1 = __importDefault(require("fs"));
 const sharp_1 = __importDefault(require("sharp"));
+const artwork_1 = require("./artwork");
 const layoutOverrides_1 = require("./layoutOverrides");
 const fonts_1 = require("./fonts");
 const assetPath_1 = require("../../utils/assetPath");
@@ -45,20 +46,14 @@ function readSamplePhoto(relative) {
     }
     return samplePhotoCache.get(relative) ?? null;
 }
-const backgroundCache = new Map();
-async function loadBackground(layout, scale) {
-    const key = `${layout.design}@${scale}`;
-    const cached = backgroundCache.get(key);
-    if (cached)
-        return cached;
+function loadBackground(layout, scale) {
     const file = (0, assetPath_1.assetPath)('cardTemplates', layout.background);
-    if (!fs_1.default.existsSync(file))
-        throw new Error(`Card artwork missing: ${layout.background}`);
-    const width = Math.round(layout.width * scale);
-    const height = Math.round(layout.height * scale);
-    const buf = await (0, sharp_1.default)(file).resize(width, height, { fit: 'fill', kernel: 'lanczos3' }).png().toBuffer();
-    backgroundCache.set(key, buf);
-    return buf;
+    const source = () => {
+        if (!fs_1.default.existsSync(file))
+            throw new Error(`Card artwork missing: ${layout.background}`);
+        return file;
+    };
+    return (0, artwork_1.artwork)(`design:${layout.design}`, source, { width: Math.round(layout.width * scale), height: Math.round(layout.height * scale) });
 }
 // ---- text fitting ----
 function maxWidthFor(layout, slot, reserve) {
@@ -414,7 +409,7 @@ async function renderTemplateCard(input) {
         });
     }
     const background = await loadBackground(layout, scale);
-    const card = await (0, sharp_1.default)(background).composite(layers).png({ compressionLevel: PNG_LEVEL }).toBuffer();
+    const card = await (0, artwork_1.onArtwork)(background).composite(layers).png({ compressionLevel: PNG_LEVEL }).toBuffer();
     const band = input.hideQr ? QR_BANDS[input.design] : undefined;
     if (!band)
         return card;

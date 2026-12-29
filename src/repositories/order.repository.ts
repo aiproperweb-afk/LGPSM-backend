@@ -1,3 +1,4 @@
+import type { ClientSession } from 'mongoose';
 import { Order, IOrder } from '../models/Order';
 
 export const orderRepository = {
@@ -22,9 +23,9 @@ export const orderRepository = {
     return { orders, total, page, totalPages: Math.ceil(total / limit) };
   },
 
-  async updateStatus(id: string, status: string, providerOrderId?: string): Promise<IOrder | null> {
+  async updateStatus(id: string, status: string, providerOrderId?: string, session?: ClientSession): Promise<IOrder | null> {
     const update: any = { status };
     if (providerOrderId) update.providerOrderId = providerOrderId;
-    return await Order.findByIdAndUpdate(id, update, { new: true });
+    return await Order.findByIdAndUpdate(id, update, { returnDocument: 'after', session });
   }
 };

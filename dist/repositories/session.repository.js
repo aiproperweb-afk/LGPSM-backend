@@ -27,7 +27,7 @@ exports.sessionRepository = {
         return await Session_1.Session.findById(sessionId);
     },
     async update(sessionId, data) {
-        return await Session_1.Session.findByIdAndUpdate(sessionId, data, { new: true, runValidators: true });
+        return await Session_1.Session.findByIdAndUpdate(sessionId, data, { returnDocument: 'after', runValidators: true });
     },
     async delete(sessionId) {
         return await Session_1.Session.findByIdAndDelete(sessionId);

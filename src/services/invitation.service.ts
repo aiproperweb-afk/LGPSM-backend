@@ -21,6 +21,7 @@ import { publicApiUrl } from '../utils/publicUrl';
 import { whatsappService, describeWhatsAppError } from './whatsapp.service';
 import { invitationCardService } from './invitationCard.service';
 import { mapLimit } from '../utils/concurrency';
+import { allOrNothing } from '../utils/transactions';
 import { loadCardContext, cardCarriesQr } from './cardTemplates/context';
 import { cardGuestLines } from '../utils/cardInfo';
 import { resolveImageKeyBase64 } from '../utils/resolveImageBase64';
@@ -62,9 +63,24 @@ export function buildFormalInvitationEmailHTML(params: {
   return buildInvitationEmail({ ...params, qrCid: params.cid });
 }
 
-// Guests in one batch are prepared a few at a time: each one is mostly waiting on image rendering and the mail /
-// WhatsApp providers, so a small amount of overlap cuts a big batch's time without flooding either provider.
-const sendConcurrency = () => Math.min(Math.max(parseInt(process.env.INVITATION_SEND_CONCURRENCY || '3', 10) || 3, 1), 8);
+// Many guests of one send are on the way at once: each one is mostly waiting for the mail or WhatsApp service. Drawing their cards has a
+// limit of its own (utils/cardSlots.ts), and a service that asks to slow down is obeyed by all of them together (utils/providerCalls.ts).
+const sendConcurrency = () => Math.min(Math.max(parseInt(process.env.INVITATION_SEND_CONCURRENCY || '16', 10) || 16, 1), 32);
+
+export const SEND_PAUSED = 'SEND_PAUSED';
+/** How a send that goes on in the background is followed, stopped and carried on with (services/invitationJob.service.ts) */
+export interface SendRun {
+  payLater?: boolean;
+  /** everything is checked and paid for, nothing has been sent yet; the send starts when this is done */
+  onReady?: (guests: number) => Promise<void>;
+  onOutcome?: (result: any) => void;
+  /** true: finish the guests being sent to, start no more (the call then fails with SEND_PAUSED) */
+  paused?: () => boolean;
+  /** carrying on with a send that was checked and paid for when it started */
+  settled?: boolean;
+  /** what that send had already done, so the closing notice counts everybody once */
+  before?: any[];
+}
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const SKIPPED_NO_CONTACT = 'No email address or WhatsApp number';
@@ -80,6 +96,50 @@ export function assertEventCanIssue(event: any) {
   const window = effectiveAdmission(event);
   if (event.status === EventStatus.COMPLETED || (window && admissionState(window, new Date()) === 'CLOSED')) throw new Error('EVENT_ENDED');
 }
+
+type Issue = Omit<Parameters<typeof credentialService.recordIssuance>[0], 'invitee' | 'session'>;
+/**
+ * Writes down what a delivery came to: the invitation, the guest's new pass and the pass's history are kept together or not at all, so there
+ * is never an invitation marked as sent whose pass the door does not know. The message is out by now, so a database that is away for a moment
+ * is asked again rather than given up on.
+ */
+async function recordDelivery(invitation: any, invitee: any, issue: Issue): Promise<void> {
+  const { credentialVersion, credentialId } = invitee;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await allOrNothing(async (session) => {
+        // (this may run again: the history counts on from the pass before this one each time)
+        invitee.credentialVersion = credentialVersion;
+        invitee.credentialId = credentialId;
+        await invitation.save({ session });
+        await invitee.save({ session });
+        if (invitation.status !== InvitationDeliveryStatus.SENT) return;
+        const history = credentialService.recordIssuance({ ...issue, invitee, session });
+        // without transactions (a database that has none) the history is best effort, as the pass itself is already kept
+        await (session ? history : history.catch((e) => console.error('Credential history not recorded:', e?.message)));
+      });
+      return;
+    } catch (e: any) {
+      if (attempt >= 4) throw e;
+      console.error('Delivery not recorded, trying again:', e?.message);
+      await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+    }
+  }
+}
+
+export const NOT_SENT_BY_ERROR = 'It could not be sent this time. Please send it again.';
+/** One guest's trouble is that guest's outcome: it never stops the others */
+const alone = (guest: (item: any) => Promise<any>, about: (item: any) => object, options: SendRun) => async (item: any): Promise<any> => {
+  let result: any;
+  try {
+    result = await guest(item);
+  } catch (e: any) {
+    console.error('Invitation not sent:', e?.message);
+    result = { ...about(item), status: 'FAILED', failureReason: NOT_SENT_BY_ERROR };
+  }
+  options.onOutcome?.({ ...result, ...about(item) });
+  return result;
+};
 
 /**
  * The money side of a send, on every channel: it must be paid for already, unless an administrator chose Pay Later, which records the debt
@@ -133,10 +193,26 @@ async function organizerBrand(organizerId: unknown): Promise<{ name?: string; or
 // Rendered sample cards by event, oldest dropped first (see previewInvitationCard)
 const sampleCards = new Map<string, { png: Buffer; until: number }>();
 
+// The card behind a guest's link, for a short while: opening it over and over, or a hundred times at once, draws it once. A few MB at most.
+const GUEST_CARD_MS = 60_000;
+const GUEST_CARDS_KEPT = 30;
+const guestCards = new Map<string, { png: Promise<Buffer>; until: number }>();
+
 export const invitationService = {
   async publicInvitationCard(rawToken: string): Promise<Buffer> {
+    // (who is asking, and whether their pass still stands, is looked up every time; only the drawing is kept)
     const { event, invitee, admissionToken } = await this.publicPass(rawToken);
-    return this.renderPassCard(event, invitee, admissionToken);
+    const key = [invitee._id, invitee.qrTokenHash, +new Date(invitee.updatedAt || 0), +new Date(event.updatedAt || 0)].join(':');
+    const now = Date.now();
+    for (const [k, c] of guestCards) if (c.until <= now) guestCards.delete(k);
+    let card = guestCards.get(key);
+    if (!card) {
+      card = { png: this.renderPassCard(event, invitee, admissionToken), until: now + GUEST_CARD_MS };
+      card.png.catch(() => guestCards.delete(key));
+      guestCards.set(key, card);
+      while (guestCards.size > GUEST_CARDS_KEPT) guestCards.delete(guestCards.keys().next().value!);
+    }
+    return card.png;
   },
 
   /**
@@ -218,7 +294,7 @@ export const invitationService = {
     });
   },
 
-  async sendInvitations(eventId: string, userOrOrganizerId: any, inviteeIds: string[], channel: DeliveryChannel, options: { payLater?: boolean } = {}) {
+  async sendInvitations(eventId: string, userOrOrganizerId: any, inviteeIds: string[], channel: DeliveryChannel, options: SendRun = {}) {
     const isUserObj = typeof userOrOrganizerId === 'object' && userOrOrganizerId !== null;
     const organizerId = isUserObj ? userOrOrganizerId.userId : userOrOrganizerId;
     const userRole = isUserObj ? userOrOrganizerId.role : undefined;
@@ -273,7 +349,8 @@ export const invitationService = {
       const purpose = purposeOfUse(channelsForInvitee(channel, i));
       return purpose ? [{ id: String(i._id), purpose }] : [];
     });
-    if (asks.length) await chargeFor(event, asks, organizerId, userRole, options.payLater);
+    if (asks.length && !options.settled) await chargeFor(event, asks, organizerId, userRole, options.payLater);
+    await options.onReady?.(invitees.length);
 
     const deliverToInvitee = async (invitee: any): Promise<any> => {
       // A send that was already running when the event was cancelled stops here, before any token or provider call
@@ -327,6 +404,7 @@ export const invitationService = {
       let cardBuffer: Buffer;
       try {
         cardBuffer = await invitationCardService.generateInvitationCardPNG({
+          forLargeSend: true,
           invitee: { id: (invitee._id as any).toString(), ...cardGuestLines(invitee, (event as any).cardInfo, (event as any).cardDisplay) },
           event: {
             id: (event._id as any).toString(),
@@ -360,7 +438,8 @@ export const invitationService = {
         cardBuffer = qrBuffer;
       }
 
-      // 1. Process EMAIL if selected
+      // each channel goes its own way at the same time: one that is slow or down neither delays nor stops the other
+      const byEmail = async () => {
       if (shouldSendEmail && !(await eventIsCancelled(eventId))) {
         try {
           if (!invitee.email) throw new Error('MISSING_EMAIL');
@@ -417,7 +496,7 @@ export const invitationService = {
             ...(await inlineImagesFor(htmlContent))
           ];
 
-          await sendEmail(invitee.email, invitationEmailSubject(event.title), htmlContent, attachments);
+          await sendEmail(invitee.email, invitationEmailSubject(event.title), htmlContent, attachments, { patient: true });
           emailSuccess = true;
           invitation.emailStatus = InvitationDeliveryStatus.SENT;
           invitation.emailFailureReason = undefined;
@@ -429,8 +508,8 @@ export const invitationService = {
           invitation.emailFailureReason = emailErrReason;
         }
       }
-
-      // 2. Process WHATSAPP if selected
+      };
+      const byWhatsApp = async () => {
       if (shouldSendWhatsApp && !(await eventIsCancelled(eventId))) {
         try {
           if (!invitee.mobile) throw new Error('MISSING_MOBILE');
@@ -457,6 +536,8 @@ export const invitationService = {
           invitation.whatsappFailureReason = whatsappErrReason;
         }
       }
+      };
+      await Promise.all([byEmail(), byWhatsApp()]);
 
       const anySuccess = (shouldSendEmail && emailSuccess) || (shouldSendWhatsApp && whatsappSuccess);
 
@@ -488,11 +569,7 @@ export const invitationService = {
         }
       }
 
-      await invitation.save();
-      await invitee.save();
-      if (invitation.status === InvitationDeliveryStatus.SENT) {
-        await credentialService.recordIssuance({ invitee, tokenHash, source: 'SEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: (event as any).organizerId }).catch((e) => console.error('Credential history not recorded:', e?.message));
-      }
+      await recordDelivery(invitation, invitee, { tokenHash, source: 'SEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: (event as any).organizerId });
       if (invitation.status === InvitationDeliveryStatus.SENT && (await eventIsCancelled(eventId))) {
         await cancellationNoticeService.enqueueLateInvitee(eventId, invitee._id).catch((e) => console.error('Late cancellation notice failed:', e?.message));
       }
@@ -514,11 +591,11 @@ export const invitationService = {
       };
     };
 
-    const outcomes = await mapLimit(invitees, sendConcurrency(), async (invitee) => {
+    const outcomes = await mapLimit(invitees, sendConcurrency(), alone(async (invitee) => {
       const skipped = (failureReason: string) => ({ inviteeId: invitee._id, inviteeName: invitee.name, inviteeMobile: invitee.mobile, status: 'SKIPPED', failureReason }) as any;
       if (alreadySent.has(String(invitee._id)) || invitee.invitationStatus === InvitationStatus.SENT) return skipped(SKIPPED_ALREADY_INVITED);
       // A double click or two tabs sending the same guest: the claim is on the guest's record, so it holds across backend instances
-      if (!(await claimInviteeForIssue(invitee._id))) return skipped(SKIPPED_ALREADY_INVITED);
+      if (!(await claimInviteeForIssue(invitee._id))) return skipped(options.settled ? SKIPPED_IN_PROGRESS : SKIPPED_ALREADY_INVITED);
       try {
         // What was read before the claim may be out of date: another request may have finished delivering in between
         const current: any = await Invitee.findById(invitee._id).select('+qrTokenCipher +invitationTokenCipher');
@@ -528,8 +605,9 @@ export const invitationService = {
       } finally {
         await releaseInviteeClaim(invitee._id).catch((e) => console.error('Delivery claim release failed:', e?.message));
       }
-    });
-    results.push(...outcomes);
+    }, (invitee) => ({ inviteeId: invitee._id, inviteeName: invitee.name, inviteeMobile: invitee.mobile }), options), options.paused);
+    if (options.paused?.()) throw new Error(SEND_PAUSED);
+    results.push(...(options.before ?? []), ...outcomes);
 
     const failedCount = results.filter((r: any) => r.status === 'FAILED').length;
     if (failedCount > 0) {
@@ -567,7 +645,7 @@ export const invitationService = {
     return results;
   },
 
-  async resendInvitations(eventId: string, userOrOrganizerId: any, invitationIds: string[], channelOverride?: string, options: { payLater?: boolean } = {}) {
+  async resendInvitations(eventId: string, userOrOrganizerId: any, invitationIds: string[], channelOverride?: string, options: SendRun = {}) {
     const isUserObj = typeof userOrOrganizerId === 'object' && userOrOrganizerId !== null;
     const organizerId = isUserObj ? userOrOrganizerId.userId : userOrOrganizerId;
     const userRole = isUserObj ? userOrOrganizerId.role : undefined;
@@ -614,11 +692,12 @@ export const invitationService = {
       const purpose = purposeOfUse(channelsForInvitee((channelOverride || i.channel) as DeliveryChannel, i.inviteeId));
       return purpose ? [{ id: String(i.inviteeId._id), purpose }] : [];
     });
-    if (asks.length) await chargeFor(event, asks, organizerId, userRole, options.payLater);
+    if (asks.length && !options.settled) await chargeFor(event, asks, organizerId, userRole, options.payLater);
+    await options.onReady?.(invitations.length);
 
     const results = [];
 
-    const outcomes = await mapLimit(invitations, sendConcurrency(), async (invitation) => {
+    const outcomes = await mapLimit(invitations, sendConcurrency(), alone(async (invitation) => {
       const invitee = invitation.inviteeId as any;
       const skippedAsInvited = () => ({ invitationId: invitation._id, inviteeId: invitee._id, inviteeName: invitee.name, status: 'SKIPPED', failureReason: SKIPPED_ALREADY_INVITED }) as any;
       if (alreadyInvited(invitee)) return skippedAsInvited();
@@ -685,6 +764,7 @@ export const invitationService = {
       let cardBuffer: Buffer;
       try {
         cardBuffer = await invitationCardService.generateInvitationCardPNG({
+          forLargeSend: true,
           invitee: { id: (invitee._id as any).toString(), ...cardGuestLines(invitee, (event as any).cardInfo, (event as any).cardDisplay) },
           event: {
             id: (event._id as any).toString(),
@@ -718,6 +798,8 @@ export const invitationService = {
         cardBuffer = qrBuffer;
       }
 
+      // each channel goes its own way at the same time: one that is slow or down neither delays nor stops the other
+      const byEmail = async () => {
       if (shouldSendEmail && !(await eventIsCancelled(eventId))) {
         try {
           if (!invitee.email) throw new Error('MISSING_EMAIL');
@@ -774,7 +856,7 @@ export const invitationService = {
             ...(await inlineImagesFor(htmlContent))
           ];
 
-          await sendEmail(invitee.email, invitationEmailSubject(event.title, true), htmlContent, attachments);
+          await sendEmail(invitee.email, invitationEmailSubject(event.title, true), htmlContent, attachments, { patient: true });
           emailSuccess = true;
           resendInvitation.emailStatus = InvitationDeliveryStatus.SENT;
           resendInvitation.emailFailureReason = undefined;
@@ -786,7 +868,8 @@ export const invitationService = {
           resendInvitation.emailFailureReason = emailErrReason;
         }
       }
-
+      };
+      const byWhatsApp = async () => {
       if (shouldSendWhatsApp && !(await eventIsCancelled(eventId))) {
         try {
           if (!invitee.mobile) throw new Error('MISSING_MOBILE');
@@ -812,6 +895,8 @@ export const invitationService = {
           resendInvitation.whatsappFailureReason = whatsappErrReason;
         }
       }
+      };
+      await Promise.all([byEmail(), byWhatsApp()]);
 
       const anySuccess = (shouldSendEmail && emailSuccess) || (shouldSendWhatsApp && whatsappSuccess);
 
@@ -832,11 +917,7 @@ export const invitationService = {
         resendInvitation.failureReason = failures.join(' | ') || 'Delivery failed';
       }
 
-      await resendInvitation.save();
-      await invitee.save();
-      if (resendInvitation.status === InvitationDeliveryStatus.SENT) {
-        await credentialService.recordIssuance({ invitee, tokenHash, source: 'RESEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: (event as any).organizerId }).catch((e) => console.error('Credential history not recorded:', e?.message));
-      }
+      await recordDelivery(resendInvitation, invitee, { tokenHash, source: 'RESEND', actorId: organizerId, actorRole: userRole || 'ORGANIZER', organizerId: (event as any).organizerId });
       if (resendInvitation.status === InvitationDeliveryStatus.SENT && (await eventIsCancelled(eventId))) {
         await cancellationNoticeService.enqueueLateInvitee(eventId, invitee._id).catch((e) => console.error('Late cancellation notice failed:', e?.message));
       }
@@ -859,8 +940,9 @@ export const invitationService = {
       } finally {
         if (invitee) await releaseInviteeClaim(invitee._id).catch((e) => console.error('Delivery claim release failed:', e?.message));
       }
-    });
-    results.push(...outcomes);
+    }, (invitation) => ({ invitationId: invitation._id, inviteeId: invitation.inviteeId?._id, inviteeName: invitation.inviteeId?.name }), options), options.paused);
+    if (options.paused?.()) throw new Error(SEND_PAUSED);
+    results.push(...(options.before ?? []), ...outcomes);
 
     const failedCount = results.filter((r: any) => r.status === 'FAILED').length;
     if (failedCount > 0) {

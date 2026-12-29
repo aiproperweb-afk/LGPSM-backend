@@ -38,6 +38,17 @@ describe('one listing of a person per organizer, even under simultaneous request
     expect(rs.filter((r) => r.status !== 201).every((r) => /already one of your system users/.test(r.body.message))).toBe(true);
   });
 
+  it('the other request gets in between the list check and the password check: still told the person is already there', async () => {
+    expect((await request.post('/api/users').set(bearer(orgA)).send(staffBody('between@x.test', 15))).status).toBe(201);
+    const find = jest.spyOn(User, 'find').mockResolvedValueOnce([] as any); // the list as it was a moment before
+    const r = await request.post('/api/users').set(bearer(orgA)).send(staffBody('between@x.test', 16));
+    expect(find).toHaveBeenCalledTimes(2);
+    find.mockRestore();
+    expect(r.status).toBe(409);
+    expect(r.body.message).toBe('This person is already one of your system users.');
+    expect(await count('between@x.test', orgA)).toBe(1);
+  });
+
   it('10 simultaneous creations by an admin for one organizer: exactly one account', async () => {
     const rs = await Promise.all(Array.from({ length: 10 }, (_, i) => request.post('/api/users').set(bearer(admin)).send(staffBody('race.admin@x.test', 20 + i, { organizerId: String(orgA._id) }))));
     expect(await count('race.admin@x.test', orgA)).toBe(1);

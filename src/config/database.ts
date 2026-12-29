@@ -14,6 +14,11 @@ async function connectDatabase() {
 
   await mongoose.connect(atlasUrl, {
     serverSelectionTimeoutMS: 10000,
+    // a write counts as done only when most of the database's copies have it on disk: losing one of them loses nothing
+    writeConcern: { w: 'majority' },
+    retryWrites: true,
+    // when every connection is busy a request waits this long and is then told to try again, instead of piling up behind the others
+    waitQueueTimeoutMS: 15000,
   });
 
   console.log('MongoDB connected successfully');

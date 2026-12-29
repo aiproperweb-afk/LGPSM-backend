@@ -1,4 +1,6 @@
+import { BatchQueue, Tally } from '../utils/admissionQueue';
 import mongoose from 'mongoose';
+import { supportsTransactions } from '../utils/transactions';
 import { alertService } from './alert.service';
 import { CheckIn, CheckInMethod, ICheckIn } from '../models/CheckIn';
 import { Event, EventStatus } from '../models/Event';
@@ -47,19 +49,77 @@ const QR_REJECTIONS = {
   PREVIEW_SAMPLE: 'QR_PREVIEW_SAMPLE',
 } as const;
 
-let transactionSupport: Promise<boolean> | undefined;
-/** Transactions need a replica set / sharded cluster; a standalone mongod rejects them. Asked once per process. */
-function supportsTransactions(): Promise<boolean> {
-  transactionSupport ??= (async () => {
-    try {
-      const hello: any = await mongoose.connection.db!.admin().command({ hello: 1 });
-      return !!(hello.setName || hello.msg === 'isdbgrid');
-    } catch {
-      return false;
+/** One admission waiting to be saved: a new attendance record, or one more person counted on an existing one */
+interface Admission { event: any; now: Date; qr: boolean; create?: Partial<ICheckIn>; write?: (session?: mongoose.ClientSession) => Promise<ICheckIn | null> }
+
+const admissions = new BatchQueue<Admission, ICheckIn | null>(async (eventId, items) => {
+  if (items.length > 1) {
+    try { return await admitTogether(eventId, items); } catch (e: any) {
+      // another server instance admitted one of these guests a moment ago: each is then saved on its own, so only that one is affected
+      if (e?.code !== 11000 && e?.name !== 'ValidationError') throw e;
     }
-  })();
-  return transactionSupport;
+  }
+  const answers: (ICheckIn | null | Error)[] = [];
+  for (const item of items) answers.push(await admitAlone(item).catch((e) => (e instanceof Error ? e : new Error(String(e)))));
+  return answers;
+});
+
+const admitAlone = ({ event, now, qr, create, write }: Admission) =>
+  checkInService.gated<ICheckIn | null>(event, now, qr, {
+    write: async (session) => (create ? (await CheckIn.create([create], { session }))[0] : write!(session)),
+    undo: async () => undefined // (only reached with transactions, which undo themselves)
+  });
+
+/** Same place for the same guest: only one of these can become a record */
+const placeOf = (c: { inviteeId?: unknown; sessionId?: unknown }) => `${c.inviteeId}|${c.sessionId ?? ''}`;
+
+/** Saves several admissions of one event in a single transaction, with the event's counter moved by exactly the number admitted */
+async function admitTogether(eventId: string, items: Admission[]): Promise<(ICheckIn | null | Error)[]> {
+  const session = await mongoose.startSession();
+  try {
+    let answers: (ICheckIn | null | Error)[] = [];
+    await session.withTransaction(async () => {
+      answers = [];
+      const gate: any = await Event.findOneAndUpdate({ _id: eventId, status: EventStatus.PUBLISHED }, { $inc: { admissionSeq: items.length } }, { returnDocument: 'after', session, timestamps: false });
+      const current: any = gate ?? await Event.findById(eventId).session(session);
+      items.forEach((item, i) => {
+        try {
+          checkInService.assertEventAdmitting(current ?? item.event, item.now, item.qr);
+          if (!gate) throw new Error('EVENT_NOT_PUBLISHED');
+        } catch (e) { answers[i] = e as Error; }
+      });
+      if (!gate) return;
+
+      const fresh = items.map((item, i) => ({ item, i })).filter(({ item, i }) => item.create && !answers[i]);
+      if (fresh.length) {
+        const there = await CheckIn.find({ eventId, inviteeId: { $in: fresh.map(({ item }) => item.create!.inviteeId as any) } }).select('inviteeId sessionId').session(session).lean();
+        const taken = new Set(there.map(placeOf));
+        const add = fresh.filter(({ item, i }) => {
+          const place = placeOf(item.create!);
+          // answered like the unique index would: the caller then counts this person on the record that is there
+          if (taken.has(place)) { answers[i] = Object.assign(new Error('E11000 already checked in'), { code: 11000 }); return false; }
+          taken.add(place);
+          return true;
+        });
+        const saved = add.length ? await CheckIn.insertMany(add.map(({ item }) => item.create!), { session }) : [];
+        add.forEach(({ i }, n) => { answers[i] = saved[n] as unknown as ICheckIn; });
+      }
+      for (let i = 0; i < items.length; i += 1) if (items[i].write && !answers[i]) answers[i] = await items[i].write!(session);
+
+      const refused = answers.filter((a) => a === null || a instanceof Error).length; // (null: the pass was already full)
+      if (refused) await Event.updateOne({ _id: eventId }, { $inc: { admissionSeq: -refused } }, { session, timestamps: false });
+    });
+    return answers;
+  } finally {
+    await session.endSession();
+  }
 }
+
+/** Arrivals are told to the organizer as a running count, gathered so that a busy door does not rewrite the same notice for every scan */
+const arrivals = new Tally<{ userId: string; event: any }>(async ({ userId, event }, count) => {
+  const staff: any = await User.findById(userId).select('fullName').lean();
+  await alertService.guestCheckedIn(event, staff?.fullName || 'a staff member', count);
+});
 
 /** How many people an attendance record has let in */
 const admittedOn = (record: { scanCount?: number | null }): number => record.scanCount ?? 1;
@@ -257,16 +317,14 @@ export const checkInService = {
 
   /** The organizer and the administrators are told as guests arrive (a running count, never one notice per scan) */
   announceArrival(actor: { userId: string }, event: any) {
-    void (async () => {
-      const staff: any = await User.findById(actor.userId).select('fullName').lean();
-      await alertService.guestCheckedIn(event as any, staff?.fullName || 'a staff member');
-    })().catch(() => undefined);
+    arrivals.add(String(event._id), { userId: actor.userId, event });
   },
 
   /**
    * The one place a new attendance record is written (see `gated`).
    */
   async commitAdmission(event: any, data: Partial<ICheckIn>, now: Date, qr: boolean): Promise<ICheckIn> {
+    if (await supportsTransactions()) return admissions.add(String(event._id), { event, now, qr, create: data }) as Promise<ICheckIn>;
     return this.gated(event, now, qr, {
       write: async (session) => (session ? (await CheckIn.create([data], { session }))[0] : checkInRepository.create(data)),
       undo: async (created) => { await CheckIn.deleteOne({ _id: created._id }); }
@@ -285,6 +343,9 @@ export const checkInService = {
    *  - Where it does not (a standalone mongod used in local development), the event is claimed the same way, the write is
    *    made, and the event is read again; if it is no longer open the write is undone and the scan refused.
    *    That reverses an admission that was never acknowledged to anyone, but it is not crash-safe like a transaction.
+   *
+   * Scans arriving together share one such transaction (`admissions` below): they all change the same event, and on their own they would
+   * collide and start again. Nothing about the ordering above changes.
    */
   async gated<T>(event: any, now: Date, qr: boolean, op: { write: (session?: mongoose.ClientSession) => Promise<T>; undo: (written: T) => Promise<void> }): Promise<T> {
     const eventId = event._id;
@@ -299,11 +360,13 @@ export const checkInService = {
       try {
         let written: T | undefined;
         await session.withTransaction(async () => {
-          const gate: any = await Event.findOneAndUpdate({ _id: eventId, status: EventStatus.PUBLISHED }, { $inc: { admissionSeq: 1 } }, { new: true, session, timestamps: false });
+          const gate: any = await Event.findOneAndUpdate({ _id: eventId, status: EventStatus.PUBLISHED }, { $inc: { admissionSeq: 1 } }, { returnDocument: 'after', session, timestamps: false });
           if (!gate) await refuseClosed(session);
           // the window is judged on the event exactly as this transaction sees it (it may have just been changed)
           this.assertEventAdmitting(gate, now, qr);
           written = await op.write(session);
+          // a full pass admitted nobody, so the event's counter does not move either
+          if (written === null) await Event.updateOne({ _id: eventId }, { $inc: { admissionSeq: -1 } }, { session, timestamps: false });
         });
         return written as T;
       } finally {
@@ -520,13 +583,14 @@ export const checkInService = {
   async admitAnother(args: { actor: { userId: string }; event: any; existing: ICheckIn; invitee: IInvitee; session: any; now: Date; qr: boolean; full: 'ONLY_ONCE_VIOLATION' | 'DUPLICATE_CHECKIN'; unlimited?: boolean }) {
     const { actor, event, existing, invitee, session, now, qr, full, unlimited } = args;
     const limit = guestLimit(invitee);
-    const updated = await this.gated<ICheckIn | null>(event, now, qr, {
-      // the limit is part of the update's condition, so scans racing each other can never admit one person too many
-      write: (tx) => CheckIn.findOneAndUpdate(
+    // the limit is part of the update's condition, so scans racing each other can never admit one person too many
+    const write = (tx?: mongoose.ClientSession): Promise<ICheckIn | null> => CheckIn.findOneAndUpdate(
         { _id: existing._id, ...(unlimited ? {} : { $expr: { $lt: [{ $ifNull: ['$scanCount', 1] }, limit] } }) },
         [{ $set: { scanCount: { $add: [{ $ifNull: ['$scanCount', 1] }, 1] }, lastScanAt: now } }],
-        { new: true, session: tx }
-      ),
+        { returnDocument: 'after', updatePipeline: true, session: tx }
+      ).exec();
+    const updated = await supportsTransactions() ? await admissions.add(String(event._id), { event, now, qr, write }) : await this.gated<ICheckIn | null>(event, now, qr, {
+      write,
       undo: async (written) => { if (written) await CheckIn.updateOne({ _id: existing._id }, { $inc: { scanCount: -1 } }); }
     });
     if (!updated) throw guestLimitReached(full, invitee, await CheckIn.findById(existing._id) ?? existing);

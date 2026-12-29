@@ -444,7 +444,7 @@ exports.billingService = {
      */
     async settleOffline(adminId, eventId, inviteeIds, note, channel = 'WHATSAPP') {
         const lockedAt = new Date();
-        const event = await Event_1.Event.findOneAndUpdate({ _id: eventId, $or: [{ settlingAt: null }, { settlingAt: { $lt: new Date(lockedAt.getTime() - 30_000) } }] }, { $set: { settlingAt: lockedAt } }, { new: true, timestamps: false }).lean();
+        const event = await Event_1.Event.findOneAndUpdate({ _id: eventId, $or: [{ settlingAt: null }, { settlingAt: { $lt: new Date(lockedAt.getTime() - 30_000) } }] }, { $set: { settlingAt: lockedAt } }, { returnDocument: 'after', timestamps: false }).lean();
         if (!event) {
             if (await Event_1.Event.exists({ _id: eventId }))
                 throw new Error('SETTLEMENT_IN_PROGRESS');

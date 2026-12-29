@@ -125,15 +125,17 @@ export const SAME_PASSWORD_MESSAGE = 'This email address is already a system use
  * that another active system user with the same email already has, here, when the account is added or changed, instead of the person
  * finding out at the sign-in screen. Removed (inactive) accounts do not count: sign-in ignores them.
  */
-async function assertStaffPasswordNotShared(email: string, password: string | null | undefined, exceptId?: unknown) {
+async function assertStaffPasswordNotShared(email: string, password: string | null | undefined, exceptId?: unknown, addingFor?: unknown) {
   if (!password) return;
   const others: any[] = await User.find({
     email: String(email).toLowerCase().trim(),
     role: Role.SYSTEM_USER,
     isActive: { $ne: false },
     ...(exceptId ? { _id: { $ne: exceptId } } : {})
-  });
+  } as any);
   if (!others.length) return;
+  // the same person added twice at the same moment (a double tap): the other request got in after this one looked at the organizer's list
+  if (addingFor && others.some((o) => String(o.createdBy) === String(addingFor))) throw { statusCode: 409, code: 'STAFF_ALREADY_EXISTS', message: 'This person is already one of your system users.' };
   const { verifyPassword } = await import('../utils/password');
   for (const other of others) {
     if (other.passwordHash && (await verifyPassword(password, other.passwordHash))) throw { statusCode: 409, message: SAME_PASSWORD_MESSAGE };
@@ -153,7 +155,7 @@ async function assertStaffNotElsewhere(email: string, ownerId: unknown, exceptId
     isActive: { $ne: false },
     createdBy: { $ne: ownerId },
     ...(exceptId ? { _id: { $ne: exceptId } } : {})
-  });
+  } as any);
   if (elsewhere) throw { statusCode: 409, code: 'STAFF_BELONGS_TO_ANOTHER_ORGANIZER', message: STAFF_ELSEWHERE_MESSAGE };
 }
 
@@ -259,7 +261,7 @@ export const userService = {
 
   async updateProfilePhoto(userId: string, buffer: Buffer, originalName?: string) {
     const stored = await mediaService.storeImage(userId, MediaPurpose.AVATAR, buffer, originalName);
-    const user = await User.findByIdAndUpdate(userId, { $set: { 'profile.avatarKey': stored.key } }, { new: true, runValidators: true });
+    const user = await User.findByIdAndUpdate(userId, { $set: { 'profile.avatarKey': stored.key } }, { returnDocument: 'after', runValidators: true });
     if (!user) throw { statusCode: 404, message: 'User not found' };
     return profileWithAvatarUrl(user);
   },
@@ -336,7 +338,7 @@ export const userService = {
       // the same organizer's own list shows a person once; another organizer's active system user cannot be added at all
       if (mine.some((u) => u.isActive !== false)) throw { statusCode: 400, message: 'This person is already one of your system users.' };
       await assertStaffNotElsewhere(data.email, ownerId);
-      await assertStaffPasswordNotShared(data.email, data.password);
+      await assertStaffPasswordNotShared(data.email, data.password, undefined, ownerId);
       const inactiveStaff = mine.find((u) => u.isActive === false);
       if (inactiveStaff) {
         // A person the organizer removed earlier can be added again: the removed account comes back (with the new details), so an organizer

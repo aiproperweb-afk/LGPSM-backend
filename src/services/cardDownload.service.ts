@@ -109,7 +109,7 @@ export async function writePartZip(actor: Actor, event: any, guests: any[], firs
     // a pass exists but its secret cannot be recovered (an old invitation): never replace it, that would break the card they already hold
     if (g.qrTokenHash) return null;
     const raw = generateSecureToken();
-    const upd = await Invitee.updateOne({ _id: g._id, qrTokenHash: { $in: [null, undefined, ''] } }, { $set: { qrTokenHash: hashToken(raw), qrTokenCipher: encryptToken(raw) } });
+    const upd = await Invitee.updateOne({ _id: g._id, qrTokenHash: { $in: [null, undefined, ''] } } as any, { $set: { qrTokenHash: hashToken(raw), qrTokenCipher: encryptToken(raw) } });
     if (upd.modifiedCount !== 1) return readAdmissionToken((await Invitee.findById(g._id).select('+qrTokenCipher')) as any);
     g.qrTokenHash = hashToken(raw);
     g.qrTokenCipher = encryptToken(raw);
@@ -171,7 +171,7 @@ export async function writePartZip(actor: Actor, event: any, guests: any[], firs
   // Making the cards locks the event (like sending an invitation): the guests will hold cards made from its details.
   // Marked before the first card is drawn, and without touching updatedAt so an open editor is not told the event changed.
   if (!event.cardsDownloadedAt) {
-    await Event.updateOne({ _id: event._id, cardsDownloadedAt: { $in: [null, undefined] } }, { $set: { cardsDownloadedAt: new Date() } }, { timestamps: false });
+    await Event.updateOne({ _id: event._id, cardsDownloadedAt: { $in: [null, undefined] } } as any, { $set: { cardsDownloadedAt: new Date() } }, { timestamps: false });
     event.cardsDownloadedAt = new Date();
   }
   try {
